@@ -36,6 +36,10 @@ pip install -e ".[dev]"
 ```bash
 streamlit run src/app.py
 ```
+or
+```bash
+python -m streamlit run src/app.py
+```
 
 打开浏览器后可上传点云文件并进行滤波、下采样、聚类和配准。
 
