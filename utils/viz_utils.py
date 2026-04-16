@@ -7,6 +7,25 @@ import plotly.graph_objects as go
 
 DEFAULT_MAX_POINTS = 35_000
 
+_SCENE_BG = "rgb(230,232,236)"
+
+_AXIS_COMMON = {"backgroundcolor": _SCENE_BG}
+
+_SCENE_DEFAULTS_BG = {
+    "xaxis": {**_AXIS_COMMON, "title": "X"},
+    "yaxis": {**_AXIS_COMMON, "title": "Y"},
+    "zaxis": {**_AXIS_COMMON, "title": "Z"},
+    "aspectmode": "data",
+    "bgcolor": _SCENE_BG,
+}
+
+_SCENE_DEFAULTS = {
+    "xaxis_title": "X",
+    "yaxis_title": "Y",
+    "zaxis_title": "Z",
+    "aspectmode": "data",
+}
+
 
 def _sample_indices(num_points: int, max_points: int) -> np.ndarray:
     if num_points <= max_points:
@@ -72,12 +91,7 @@ def build_point_cloud_figure(
     fig.update_layout(
         title=title,
         template="plotly_white",
-        scene={
-            "xaxis_title": "X",
-            "yaxis_title": "Y",
-            "zaxis_title": "Z",
-            "aspectmode": "data",
-        },
+        scene=_SCENE_DEFAULTS,
         margin={"l": 0, "r": 0, "t": 45, "b": 0},
         legend={
             "orientation": "h",
@@ -131,12 +145,7 @@ def build_registration_figure(
     fig.update_layout(
         title=title,
         template="plotly_white",
-        scene={
-            "xaxis_title": "X",
-            "yaxis_title": "Y",
-            "zaxis_title": "Z",
-            "aspectmode": "data",
-        },
+        scene=_SCENE_DEFAULTS,
         margin={"l": 0, "r": 0, "t": 45, "b": 0},
         legend={
             "orientation": "h",
@@ -214,12 +223,7 @@ def build_plane_fit_figure(
     fig.update_layout(
         title=title,
         template="plotly_white",
-        scene={
-            "xaxis_title": "X",
-            "yaxis_title": "Y",
-            "zaxis_title": "Z",
-            "aspectmode": "data",
-        },
+        scene=_SCENE_DEFAULTS,
         margin={"l": 0, "r": 0, "t": 45, "b": 0},
         legend={"orientation": "h", "yanchor": "bottom", "y": 1.02, "xanchor": "right", "x": 1},
     )
@@ -289,12 +293,7 @@ def build_sphere_fit_figure(
     fig.update_layout(
         title=title,
         template="plotly_white",
-        scene={
-            "xaxis_title": "X",
-            "yaxis_title": "Y",
-            "zaxis_title": "Z",
-            "aspectmode": "data",
-        },
+        scene=_SCENE_DEFAULTS,
         margin={"l": 0, "r": 0, "t": 45, "b": 0},
         legend={"orientation": "h", "yanchor": "bottom", "y": 1.02, "xanchor": "right", "x": 1},
     )
