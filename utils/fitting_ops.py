@@ -1,3 +1,9 @@
+"""点云几何体拟合操作。
+
+提供功能：
+- 平面拟合：基于 RANSAC 的平面分割，输出平面方程 (ax+by+cz+d=0) 及内点/外点
+- 球体拟合：基于 RANSAC 的球面检测，输出球心、半径及内点/外点
+"""
 from __future__ import annotations
 
 from dataclasses import dataclass

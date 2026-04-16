@@ -1,3 +1,9 @@
+"""点云配准操作。
+
+提供功能：
+- 粗配准：基于 FPFH 特征的 RANSAC 全局配准
+- 精配准：ICP 迭代最近点配准（支持 Point-to-Point / Point-to-Plane）
+"""
 from __future__ import annotations
 
 from dataclasses import dataclass

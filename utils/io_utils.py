@@ -1,3 +1,10 @@
+"""点云文件读写与序列化工具。
+
+提供功能：
+- 从上传的文件字节流加载 Open3D 点云对象（支持 .ply/.pcd/.xyz/.xyzn/.xyzrgb/.pts/.txt）
+- 将点云序列化为指定格式的字节流，用于下载导出
+- 点云深拷贝
+"""
 from __future__ import annotations
 
 from pathlib import Path

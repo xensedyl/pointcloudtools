@@ -1,3 +1,11 @@
+"""点云滤波、裁剪与下采样操作。
+
+提供功能：
+- 离群点移除：统计滤波（Statistical）、半径滤波（Radius）
+- 直通滤波：按单轴范围裁剪（PassThrough）
+- 轴对齐包围盒裁剪（Axis-Aligned Crop）
+- 下采样：体素下采样（Voxel）、均匀下采样（Uniform）、随机下采样（Random）
+"""
 from __future__ import annotations
 
 from typing import Literal

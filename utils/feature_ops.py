@@ -1,3 +1,9 @@
+"""点云表面特征计算。
+
+提供功能：
+- 表面曲率估计：基于局部邻域 PCA（协方差矩阵特征值分解），
+  计算每个点的曲率值并生成 Jet 色图着色点云
+"""
 from __future__ import annotations
 
 from dataclasses import dataclass
