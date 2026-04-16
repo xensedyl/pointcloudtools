@@ -167,7 +167,11 @@ def _apply_operation(
     return before_cloud, processed_cloud
 
 
-def _render_before_after(before_cloud: o3d.geometry.PointCloud, after_cloud: o3d.geometry.PointCloud) -> None:
+def _render_before_after(
+    before_cloud: o3d.geometry.PointCloud,
+    after_cloud: o3d.geometry.PointCloud,
+    key_suffix: str = "",
+) -> None:
     st.markdown("#### 处理结果对比")
     col_before, col_after = st.columns(2)
 
@@ -175,12 +179,14 @@ def _render_before_after(before_cloud: o3d.geometry.PointCloud, after_cloud: o3d
         st.plotly_chart(
             build_point_cloud_figure(before_cloud, "处理前"),
             use_container_width=True,
+            key=f"before{key_suffix}" if key_suffix else None,
         )
 
     with col_after:
         st.plotly_chart(
             build_point_cloud_figure(after_cloud, "处理后"),
             use_container_width=True,
+            key=f"after{key_suffix}" if key_suffix else None,
         )
 
 
@@ -442,7 +448,7 @@ def _render_crop_tab() -> None:
     except ValueError:
         st.warning("当前滑块范围没有点，请扩大范围。")
     else:
-        _render_before_after(source_current, preview_cloud)
+        _render_before_after(source_current, preview_cloud, key_suffix="_crop_preview")
 
     if st.button("应用裁剪", use_container_width=True):
         result_clouds = _apply_operation(
@@ -459,7 +465,7 @@ def _render_crop_tab() -> None:
         )
         if result_clouds is not None:
             st.session_state.source_cropped = clone_point_cloud(result_clouds[1])
-            _render_before_after(*result_clouds)
+            _render_before_after(*result_clouds, key_suffix="_crop_applied")
 
 
 def _render_plane_fit_tab() -> None:
