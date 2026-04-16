@@ -6,6 +6,8 @@ import open3d as o3d
 from utils.pointcloud_ops import (
     apply_pass_through_filter,
     apply_voxel_downsample,
+    run_surface_curvature,
+    segment_by_curvature_range,
     run_dbscan_clustering,
 )
 
@@ -58,3 +60,38 @@ def test_dbscan_output_dimensions_match_input() -> None:
     assert len(labels) == len(cloud.points)
     assert len(colored.points) == len(cloud.points)
     assert num_clusters >= 1
+
+
+def test_surface_curvature_output_size_and_range() -> None:
+    rng = np.random.default_rng(123)
+    points = rng.uniform(low=-0.5, high=0.5, size=(800, 3))
+    cloud = _build_point_cloud(points)
+
+    result = run_surface_curvature(cloud, radius=0.2, min_neighbors=6)
+
+    assert result.curvature.shape[0] == len(cloud.points)
+    assert len(result.colored_cloud.points) == len(cloud.points)
+    assert np.all(result.curvature >= 0.0)
+    assert 0.0 <= result.valid_ratio <= 1.0
+
+
+def test_segment_by_curvature_range_returns_subset() -> None:
+    rng = np.random.default_rng(7)
+    points = rng.uniform(low=-1.0, high=1.0, size=(1200, 3))
+    cloud = _build_point_cloud(points)
+    curvature_result = run_surface_curvature(cloud, radius=0.35, min_neighbors=6)
+    valid = curvature_result.curvature[curvature_result.curvature > 0]
+
+    q_low = float(np.quantile(valid, 0.2))
+    q_high = float(np.quantile(valid, 0.8))
+    seg = segment_by_curvature_range(
+        cloud,
+        curvature_result.curvature,
+        lower_threshold=q_low,
+        upper_threshold=q_high,
+    )
+
+    assert len(seg.selected_cloud.points) > 0
+    assert len(seg.selected_cloud.points) < len(cloud.points)
+    assert 0.0 < seg.selected_ratio_total < 1.0
+    assert 0.0 < seg.selected_ratio_valid <= 1.0

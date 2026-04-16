@@ -147,3 +147,155 @@ def build_registration_figure(
         },
     )
     return fig
+
+
+def build_plane_fit_figure(
+    source_cloud: o3d.geometry.PointCloud,
+    inlier_cloud: o3d.geometry.PointCloud,
+    plane_model: np.ndarray,
+    title: str,
+    max_points: int = DEFAULT_MAX_POINTS,
+) -> go.Figure:
+    source_points, _ = _extract_points_and_colors(
+        point_cloud=source_cloud,
+        max_points=max_points,
+        fallback_color=(0.7, 0.7, 0.7),
+    )
+    inlier_points, _ = _extract_points_and_colors(
+        point_cloud=inlier_cloud,
+        max_points=max_points,
+        fallback_color=(0.1, 0.85, 0.2),
+    )
+
+    fig = go.Figure()
+    fig.add_trace(
+        go.Scatter3d(
+            x=source_points[:, 0],
+            y=source_points[:, 1],
+            z=source_points[:, 2],
+            mode="markers",
+            marker={"size": 2, "opacity": 0.35, "color": "rgb(160,160,160)"},
+            name="All Points",
+        )
+    )
+    fig.add_trace(
+        go.Scatter3d(
+            x=inlier_points[:, 0],
+            y=inlier_points[:, 1],
+            z=inlier_points[:, 2],
+            mode="markers",
+            marker={"size": 2.5, "opacity": 0.9, "color": "rgb(55,200,85)"},
+            name="Plane Inliers",
+        )
+    )
+
+    if inlier_points.shape[0] >= 3:
+        a, b, c, d = plane_model.tolist()
+        x_min, x_max = float(inlier_points[:, 0].min()), float(inlier_points[:, 0].max())
+        y_min, y_max = float(inlier_points[:, 1].min()), float(inlier_points[:, 1].max())
+        xx, yy = np.meshgrid(
+            np.linspace(x_min, x_max, 20),
+            np.linspace(y_min, y_max, 20),
+        )
+        if abs(c) > 1e-9:
+            zz = (-d - a * xx - b * yy) / c
+            fig.add_trace(
+                go.Surface(
+                    x=xx,
+                    y=yy,
+                    z=zz,
+                    colorscale=[[0, "rgba(60,200,120,0.3)"], [1, "rgba(60,200,120,0.3)"]],
+                    showscale=False,
+                    opacity=0.35,
+                    name="Plane",
+                )
+            )
+
+    fig.update_layout(
+        title=title,
+        template="plotly_white",
+        scene={
+            "xaxis_title": "X",
+            "yaxis_title": "Y",
+            "zaxis_title": "Z",
+            "aspectmode": "data",
+        },
+        margin={"l": 0, "r": 0, "t": 45, "b": 0},
+        legend={"orientation": "h", "yanchor": "bottom", "y": 1.02, "xanchor": "right", "x": 1},
+    )
+    return fig
+
+
+def build_sphere_fit_figure(
+    source_cloud: o3d.geometry.PointCloud,
+    inlier_cloud: o3d.geometry.PointCloud,
+    center: np.ndarray,
+    radius: float,
+    title: str,
+    max_points: int = DEFAULT_MAX_POINTS,
+) -> go.Figure:
+    source_points, _ = _extract_points_and_colors(
+        point_cloud=source_cloud,
+        max_points=max_points,
+        fallback_color=(0.72, 0.72, 0.72),
+    )
+    inlier_points, _ = _extract_points_and_colors(
+        point_cloud=inlier_cloud,
+        max_points=max_points,
+        fallback_color=(0.2, 0.45, 0.95),
+    )
+
+    fig = go.Figure()
+    fig.add_trace(
+        go.Scatter3d(
+            x=source_points[:, 0],
+            y=source_points[:, 1],
+            z=source_points[:, 2],
+            mode="markers",
+            marker={"size": 2, "opacity": 0.35, "color": "rgb(170,170,170)"},
+            name="All Points",
+        )
+    )
+    fig.add_trace(
+        go.Scatter3d(
+            x=inlier_points[:, 0],
+            y=inlier_points[:, 1],
+            z=inlier_points[:, 2],
+            mode="markers",
+            marker={"size": 2.5, "opacity": 0.9, "color": "rgb(55,120,235)"},
+            name="Sphere Inliers",
+        )
+    )
+
+    u = np.linspace(0, 2 * np.pi, 30)
+    v = np.linspace(0, np.pi, 30)
+    uu, vv = np.meshgrid(u, v)
+    xs = center[0] + radius * np.cos(uu) * np.sin(vv)
+    ys = center[1] + radius * np.sin(uu) * np.sin(vv)
+    zs = center[2] + radius * np.cos(vv)
+
+    fig.add_trace(
+        go.Surface(
+            x=xs,
+            y=ys,
+            z=zs,
+            colorscale=[[0, "rgba(65,130,245,0.3)"], [1, "rgba(65,130,245,0.3)"]],
+            showscale=False,
+            opacity=0.3,
+            name="Sphere",
+        )
+    )
+
+    fig.update_layout(
+        title=title,
+        template="plotly_white",
+        scene={
+            "xaxis_title": "X",
+            "yaxis_title": "Y",
+            "zaxis_title": "Z",
+            "aspectmode": "data",
+        },
+        margin={"l": 0, "r": 0, "t": 45, "b": 0},
+        legend={"orientation": "h", "yanchor": "bottom", "y": 1.02, "xanchor": "right", "x": 1},
+    )
+    return fig
