@@ -3,9 +3,10 @@ from __future__ import annotations
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
+import numpy as np
 import open3d as o3d
 
-SUPPORTED_EXTENSIONS = {".ply", ".pcd", ".xyz", ".xyzn", ".xyzrgb", ".pts"}
+SUPPORTED_EXTENSIONS = {".ply", ".pcd", ".xyz", ".xyzn", ".xyzrgb", ".pts", ".txt"}
 
 
 def _validate_file_extension(filename: str) -> None:
@@ -20,15 +21,76 @@ def clone_point_cloud(point_cloud: o3d.geometry.PointCloud) -> o3d.geometry.Poin
     return o3d.geometry.PointCloud(point_cloud)
 
 
+def _load_txt_point_cloud(file_bytes: bytes) -> o3d.geometry.PointCloud:
+    """Parse a .txt point cloud file.
+
+    Supports the following per-line column layouts (space/tab/comma separated):
+        3 columns: x y z
+        4 columns: x y z intensity  (intensity ignored)
+        6 columns: x y z r g b  OR  x y z nx ny nz
+        7 columns: x y z r g b intensity  (intensity ignored)
+        9 columns: x y z nx ny nz r g b
+
+    RGB values > 1 are assumed to be in 0-255 range and normalised to 0-1.
+    If 6 columns are given they are treated as RGB when any value > 1,
+    otherwise as normals.
+    """
+    text = file_bytes.decode("utf-8-sig")
+    rows: list[list[float]] = []
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or line.startswith("//"):
+            continue
+        parts = line.replace(",", " ").split()
+        try:
+            rows.append([float(v) for v in parts])
+        except ValueError:
+            continue
+
+    if not rows:
+        raise ValueError("TXT file contains no valid point data.")
+
+    cols = len(rows[0])
+    data = np.array([r for r in rows if len(r) == cols], dtype=np.float64)
+    if data.shape[0] == 0:
+        raise ValueError("TXT file contains no valid point data.")
+
+    pc = o3d.geometry.PointCloud()
+    pc.points = o3d.utility.Vector3dVector(data[:, :3])
+
+    if cols == 6:
+        block = data[:, 3:6]
+        if np.any(block > 1.0):
+            pc.colors = o3d.utility.Vector3dVector(block / 255.0)
+        else:
+            pc.normals = o3d.utility.Vector3dVector(block)
+    elif cols in (7,):
+        rgb = data[:, 3:6]
+        if np.any(rgb > 1.0):
+            rgb = rgb / 255.0
+        pc.colors = o3d.utility.Vector3dVector(rgb)
+    elif cols >= 9:
+        pc.normals = o3d.utility.Vector3dVector(data[:, 3:6])
+        rgb = data[:, 6:9]
+        if np.any(rgb > 1.0):
+            rgb = rgb / 255.0
+        pc.colors = o3d.utility.Vector3dVector(rgb)
+
+    return pc
+
+
 def load_point_cloud_from_upload(file_bytes: bytes, filename: str) -> o3d.geometry.PointCloud:
     """Load uploaded point cloud bytes into Open3D point cloud."""
     _validate_file_extension(filename)
     suffix = Path(filename).suffix.lower()
 
-    with NamedTemporaryFile(suffix=suffix, delete=True) as temp:
-        temp.write(file_bytes)
-        temp.flush()
-        point_cloud = o3d.io.read_point_cloud(temp.name)
+    if suffix == ".txt":
+        point_cloud = _load_txt_point_cloud(file_bytes)
+    else:
+        with NamedTemporaryFile(suffix=suffix, delete=True) as temp:
+            temp.write(file_bytes)
+            temp.flush()
+            point_cloud = o3d.io.read_point_cloud(temp.name)
 
     if point_cloud.is_empty():
         raise ValueError("Loaded point cloud is empty. Please check your input file.")
