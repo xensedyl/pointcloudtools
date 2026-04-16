@@ -1,0 +1,179 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Literal
+
+import numpy as np
+import open3d as o3d
+
+from .io_utils import clone_point_cloud
+
+
+@dataclass(slots=True)
+class RegistrationResult:
+    transformation: np.ndarray
+    fitness: float
+    inlier_rmse: float
+    transformed_source: o3d.geometry.PointCloud
+
+
+@dataclass(slots=True)
+class CoarseRegistrationResult:
+    transformation: np.ndarray
+    fitness: float
+    inlier_rmse: float
+    transformed_source: o3d.geometry.PointCloud
+
+
+# ---------------------------------------------------------------------------
+# Internal helpers
+# ---------------------------------------------------------------------------
+
+def _estimate_normals_if_missing(
+    point_cloud: o3d.geometry.PointCloud,
+    radius: float,
+    max_nn: int = 30,
+) -> None:
+    if point_cloud.has_normals():
+        return
+
+    point_cloud.estimate_normals(
+        search_param=o3d.geometry.KDTreeSearchParamHybrid(radius=radius, max_nn=max_nn)
+    )
+
+
+def _preprocess_for_global_registration(
+    point_cloud: o3d.geometry.PointCloud,
+    voxel_size: float,
+) -> tuple[o3d.geometry.PointCloud, o3d.pipelines.registration.Feature]:
+    downsampled = point_cloud.voxel_down_sample(voxel_size)
+    if downsampled.is_empty():
+        raise ValueError("Coarse registration preprocessing produced an empty cloud.")
+
+    normal_radius = voxel_size * 2.0
+    feature_radius = voxel_size * 5.0
+
+    downsampled.estimate_normals(
+        search_param=o3d.geometry.KDTreeSearchParamHybrid(radius=normal_radius, max_nn=30)
+    )
+
+    fpfh = o3d.pipelines.registration.compute_fpfh_feature(
+        downsampled,
+        o3d.geometry.KDTreeSearchParamHybrid(radius=feature_radius, max_nn=100),
+    )
+    return downsampled, fpfh
+
+
+# ---------------------------------------------------------------------------
+# Public API
+# ---------------------------------------------------------------------------
+
+def run_global_registration(
+    source: o3d.geometry.PointCloud,
+    target: o3d.geometry.PointCloud,
+    voxel_size: float,
+    distance_factor: float = 1.5,
+    ransac_n: int = 4,
+    max_iteration: int = 100000,
+    confidence: float = 0.999,
+) -> CoarseRegistrationResult:
+    if source.is_empty():
+        raise ValueError("Source point cloud is empty.")
+    if target.is_empty():
+        raise ValueError("Target point cloud is empty.")
+
+    if voxel_size <= 0:
+        raise ValueError("voxel_size must be > 0")
+    if distance_factor <= 0:
+        raise ValueError("distance_factor must be > 0")
+    if ransac_n < 3:
+        raise ValueError("ransac_n must be >= 3")
+    if max_iteration < 1:
+        raise ValueError("max_iteration must be >= 1")
+    if not (0 < confidence <= 1):
+        raise ValueError("confidence must be in (0, 1]")
+
+    source_down, source_fpfh = _preprocess_for_global_registration(source, voxel_size)
+    target_down, target_fpfh = _preprocess_for_global_registration(target, voxel_size)
+
+    distance_threshold = voxel_size * distance_factor
+
+    result = o3d.pipelines.registration.registration_ransac_based_on_feature_matching(
+        source_down,
+        target_down,
+        source_fpfh,
+        target_fpfh,
+        True,
+        distance_threshold,
+        o3d.pipelines.registration.TransformationEstimationPointToPoint(False),
+        ransac_n,
+        [
+            o3d.pipelines.registration.CorrespondenceCheckerBasedOnEdgeLength(0.9),
+            o3d.pipelines.registration.CorrespondenceCheckerBasedOnDistance(distance_threshold),
+        ],
+        o3d.pipelines.registration.RANSACConvergenceCriteria(max_iteration, confidence),
+    )
+
+    transformed_source = clone_point_cloud(source)
+    transformed_source.transform(result.transformation)
+
+    return CoarseRegistrationResult(
+        transformation=np.asarray(result.transformation),
+        fitness=float(result.fitness),
+        inlier_rmse=float(result.inlier_rmse),
+        transformed_source=transformed_source,
+    )
+
+
+def run_icp_registration(
+    source: o3d.geometry.PointCloud,
+    target: o3d.geometry.PointCloud,
+    max_correspondence_distance: float,
+    method: Literal["point_to_point", "point_to_plane"],
+    max_iteration: int,
+    initial_transform: np.ndarray | None = None,
+) -> RegistrationResult:
+    if source.is_empty():
+        raise ValueError("Source point cloud is empty.")
+    if target.is_empty():
+        raise ValueError("Target point cloud is empty.")
+
+    if max_correspondence_distance <= 0:
+        raise ValueError("max_correspondence_distance must be > 0")
+    if max_iteration < 1:
+        raise ValueError("max_iteration must be >= 1")
+    if method not in {"point_to_point", "point_to_plane"}:
+        raise ValueError("method must be 'point_to_point' or 'point_to_plane'")
+
+    source_copy = clone_point_cloud(source)
+    target_copy = clone_point_cloud(target)
+
+    if method == "point_to_plane":
+        normal_radius = max_correspondence_distance * 2.0
+        _estimate_normals_if_missing(source_copy, radius=normal_radius)
+        _estimate_normals_if_missing(target_copy, radius=normal_radius)
+        estimation = o3d.pipelines.registration.TransformationEstimationPointToPlane()
+    else:
+        estimation = o3d.pipelines.registration.TransformationEstimationPointToPoint()
+
+    init_transform = np.eye(4) if initial_transform is None else initial_transform
+    convergence = o3d.pipelines.registration.ICPConvergenceCriteria(max_iteration=max_iteration)
+
+    result = o3d.pipelines.registration.registration_icp(
+        source_copy,
+        target_copy,
+        max_correspondence_distance,
+        init_transform,
+        estimation,
+        convergence,
+    )
+
+    transformed_source = clone_point_cloud(source)
+    transformed_source.transform(result.transformation)
+
+    return RegistrationResult(
+        transformation=np.asarray(result.transformation),
+        fitness=float(result.fitness),
+        inlier_rmse=float(result.inlier_rmse),
+        transformed_source=transformed_source,
+    )

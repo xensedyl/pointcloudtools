@@ -3,13 +3,9 @@ from __future__ import annotations
 import numpy as np
 import open3d as o3d
 
-from utils.pointcloud_ops import (
-    apply_pass_through_filter,
-    apply_voxel_downsample,
-    run_surface_curvature,
-    segment_by_curvature_range,
-    run_dbscan_clustering,
-)
+from utils.filter_ops import apply_pass_through_filter, apply_voxel_downsample
+from utils.feature_ops import run_surface_curvature
+from utils.segmentation_ops import run_dbscan_clustering, segment_by_curvature_range
 
 
 def _build_point_cloud(points: np.ndarray) -> o3d.geometry.PointCloud:

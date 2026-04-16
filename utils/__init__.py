@@ -6,14 +6,7 @@ from .io_utils import (
     load_point_cloud_from_upload,
     point_cloud_to_bytes,
 )
-from .pointcloud_ops import (
-    CoarseRegistrationResult,
-    CurvatureRangeSegmentationResult,
-    CurvatureResult,
-    CurvatureSegmentationResult,
-    PlaneFitResult,
-    RegistrationResult,
-    SphereFitResult,
+from .filter_ops import (
     apply_axis_aligned_crop,
     apply_pass_through_filter,
     apply_random_downsample,
@@ -21,13 +14,29 @@ from .pointcloud_ops import (
     apply_statistical_filter,
     apply_uniform_downsample,
     apply_voxel_downsample,
-    run_dbscan_clustering,
+)
+from .feature_ops import (
+    CurvatureResult,
+    run_surface_curvature,
+)
+from .registration_ops import (
+    CoarseRegistrationResult,
+    RegistrationResult,
     run_global_registration,
     run_icp_registration,
-    run_plane_segmentation,
-    run_surface_curvature,
-    run_sphere_segmentation,
+)
+from .segmentation_ops import (
+    CurvatureRangeSegmentationResult,
+    CurvatureSegmentationResult,
+    run_dbscan_clustering,
+    segment_by_curvature,
     segment_by_curvature_range,
+)
+from .fitting_ops import (
+    PlaneFitResult,
+    SphereFitResult,
+    run_plane_segmentation,
+    run_sphere_segmentation,
 )
 from .viz_utils import (
     build_plane_fit_figure,
@@ -65,5 +74,6 @@ __all__ = [
     "run_plane_segmentation",
     "run_surface_curvature",
     "run_sphere_segmentation",
+    "segment_by_curvature",
     "segment_by_curvature_range",
 ]
