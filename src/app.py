@@ -289,7 +289,7 @@ def _render_filter_tab() -> None:
 
     elif method == "半径滤波":
         nb_points = st.number_input("半径内最小点数", min_value=1, max_value=512, value=16)
-        radius = st.number_input("搜索半径", min_value=0.001, max_value=10.0, value=0.05, step=0.001)
+        radius = st.number_input("搜索半径", min_value=0.001, max_value=10.0, value=0.05, step=0.001, format="%.4f")
         if st.button("应用半径滤波", use_container_width=True):
             result_clouds = _apply_operation(
                 "半径滤波",
@@ -302,8 +302,8 @@ def _render_filter_tab() -> None:
 
     else:
         axis = st.selectbox("过滤轴", options=["x", "y", "z"], index=2)
-        min_value = st.number_input("最小值", value=-1.0, step=0.01)
-        max_value = st.number_input("最大值", value=1.0, step=0.01)
+        min_value = st.number_input("最小值", value=-1.0, step=0.01, format="%.4f")
+        max_value = st.number_input("最大值", value=1.0, step=0.01, format="%.4f")
         if st.button("应用PassThrough滤波", use_container_width=True):
             result_clouds = _apply_operation(
                 "PassThrough滤波",
@@ -330,7 +330,7 @@ def _render_downsample_tab() -> None:
     result_clouds: tuple[o3d.geometry.PointCloud, o3d.geometry.PointCloud] | None = None
 
     if method == "体素下采样":
-        voxel_size = st.number_input("体素尺寸", min_value=0.001, max_value=5.0, value=0.02, step=0.001)
+        voxel_size = st.number_input("体素尺寸", min_value=0.001, max_value=5.0, value=0.02, step=0.001, format="%.4f")
         if st.button("应用体素下采样", use_container_width=True):
             result_clouds = _apply_operation(
                 "体素下采样",
@@ -731,7 +731,7 @@ def _render_curvature_tab() -> None:
 def _render_cluster_tab() -> None:
     st.subheader("聚类（DBSCAN）")
 
-    eps = st.number_input("邻域半径 eps", min_value=0.001, max_value=10.0, value=0.05, step=0.001)
+    eps = st.number_input("邻域半径 eps", min_value=0.001, max_value=10.0, value=0.05, step=0.001, format="%.4f")
     min_points = st.number_input("最小簇点数", min_value=1, max_value=1000, value=20)
 
     if st.button("运行 DBSCAN", use_container_width=True):
