@@ -6,7 +6,7 @@
 - 平面拟合结果可视化（点云 + 半透明拟合平面）
 - 球体拟合结果可视化（点云 + 半透明拟合球面）
 
-所有函数均支持大点云自动降采样（默认上限 35000 点）以保证前端渲染流畅。
+所有函数均支持大点云自动降采样（默认上限 20000 点）以保证前端渲染流畅。
 """
 from __future__ import annotations
 
@@ -15,26 +15,47 @@ import open3d as o3d
 import plotly.graph_objects as go
 
 
-DEFAULT_MAX_POINTS = 35_000
+DEFAULT_MAX_POINTS = 20_000
 
 _SCENE_BG = "rgb(230,232,236)"
 
-_AXIS_COMMON = {"backgroundcolor": _SCENE_BG}
-
-_SCENE_DEFAULTS_BG = {
-    "xaxis": {**_AXIS_COMMON, "title": "X"},
-    "yaxis": {**_AXIS_COMMON, "title": "Y"},
-    "zaxis": {**_AXIS_COMMON, "title": "Z"},
-    "aspectmode": "data",
-    "bgcolor": _SCENE_BG,
+_AXIS_COMMON = {
+    "backgroundcolor": _SCENE_BG,
+    "showbackground": True,
+    "gridcolor": "rgb(205,208,214)",
+    "zerolinecolor": "rgb(172,176,184)",
 }
 
-_SCENE_DEFAULTS = {
-    "xaxis_title": "X",
-    "yaxis_title": "Y",
-    "zaxis_title": "Z",
-    "aspectmode": "data",
-}
+
+def _axis_range(values: np.ndarray) -> list[float]:
+    v_min = float(np.min(values))
+    v_max = float(np.max(values))
+    span = v_max - v_min
+    if span < 1e-9:
+        pad = max(1e-3, max(abs(v_min), abs(v_max), 1.0) * 0.1)
+    else:
+        pad = span * 0.08
+    return [v_min - pad, v_max + pad]
+
+
+def _build_scene(points: np.ndarray) -> dict[str, object]:
+    if points.shape[0] == 0:
+        ranges = [[-1.0, 1.0], [-1.0, 1.0], [-1.0, 1.0]]
+    else:
+        ranges = [
+            _axis_range(points[:, 0]),
+            _axis_range(points[:, 1]),
+            _axis_range(points[:, 2]),
+        ]
+
+    return {
+        "xaxis": {**_AXIS_COMMON, "title": "X", "range": ranges[0]},
+        "yaxis": {**_AXIS_COMMON, "title": "Y", "range": ranges[1]},
+        "zaxis": {**_AXIS_COMMON, "title": "Z", "range": ranges[2]},
+        "aspectmode": "data",
+        "bgcolor": _SCENE_BG,
+        "camera": {"eye": {"x": 1.35, "y": 1.35, "z": 1.15}},
+    }
 
 
 def _sample_indices(num_points: int, max_points: int) -> np.ndarray:
@@ -55,11 +76,19 @@ def _extract_points_and_colors(
     fallback_color: tuple[float, float, float],
 ) -> tuple[np.ndarray, np.ndarray]:
     points = np.asarray(point_cloud.points)
+    valid_mask = np.all(np.isfinite(points), axis=1)
+    points = points[valid_mask]
+    if points.shape[0] == 0:
+        empty_points = np.empty((0, 3), dtype=np.float64)
+        empty_colors = np.empty((0, 3), dtype=np.float64)
+        return empty_points, empty_colors
+
     sample_idx = _sample_indices(points.shape[0], max_points)
     sampled_points = points[sample_idx]
 
     if point_cloud.has_colors():
         colors = np.asarray(point_cloud.colors)
+        colors = colors[valid_mask]
         sampled_colors = colors[sample_idx]
     else:
         sampled_colors = np.tile(
@@ -81,27 +110,30 @@ def build_point_cloud_figure(
         fallback_color=(0.1, 0.5, 0.9),
     )
 
-    fig = go.Figure(
-        data=[
+    fig = go.Figure()
+
+    if sampled_points.shape[0] > 0:
+        fig.add_trace(
             go.Scatter3d(
                 x=sampled_points[:, 0],
                 y=sampled_points[:, 1],
                 z=sampled_points[:, 2],
                 mode="markers",
                 marker={
-                    "size": 2,
+                    "size": 2.5,
                     "opacity": 0.9,
                     "color": _to_rgb_strings(sampled_colors),
                 },
                 name="Point Cloud",
             )
-        ]
-    )
+        )
+
+    scene = _build_scene(sampled_points)
 
     fig.update_layout(
         title=title,
         template="plotly_white",
-        scene=_SCENE_DEFAULTS,
+        scene=scene,
         margin={"l": 0, "r": 0, "t": 45, "b": 0},
         legend={
             "orientation": "h",
@@ -131,6 +163,8 @@ def build_registration_figure(
         fallback_color=(0.95, 0.2, 0.2),
     )
 
+    scene_points = np.vstack([source_points, target_points]) if target_points.size else source_points
+
     fig = go.Figure(
         data=[
             go.Scatter3d(
@@ -138,7 +172,7 @@ def build_registration_figure(
                 y=source_points[:, 1],
                 z=source_points[:, 2],
                 mode="markers",
-                marker={"size": 2, "opacity": 0.8, "color": "rgb(52,114,235)"},
+                marker={"size": 2.5, "opacity": 0.85, "color": "rgb(52,114,235)"},
                 name="Source",
             ),
             go.Scatter3d(
@@ -146,7 +180,7 @@ def build_registration_figure(
                 y=target_points[:, 1],
                 z=target_points[:, 2],
                 mode="markers",
-                marker={"size": 2, "opacity": 0.8, "color": "rgb(227,78,78)"},
+                marker={"size": 2.5, "opacity": 0.85, "color": "rgb(227,78,78)"},
                 name="Target",
             ),
         ]
@@ -155,7 +189,7 @@ def build_registration_figure(
     fig.update_layout(
         title=title,
         template="plotly_white",
-        scene=_SCENE_DEFAULTS,
+        scene=_build_scene(scene_points),
         margin={"l": 0, "r": 0, "t": 45, "b": 0},
         legend={
             "orientation": "h",
@@ -233,7 +267,7 @@ def build_plane_fit_figure(
     fig.update_layout(
         title=title,
         template="plotly_white",
-        scene=_SCENE_DEFAULTS,
+        scene=_build_scene(source_points),
         margin={"l": 0, "r": 0, "t": 45, "b": 0},
         legend={"orientation": "h", "yanchor": "bottom", "y": 1.02, "xanchor": "right", "x": 1},
     )
@@ -303,7 +337,7 @@ def build_sphere_fit_figure(
     fig.update_layout(
         title=title,
         template="plotly_white",
-        scene=_SCENE_DEFAULTS,
+        scene=_build_scene(source_points),
         margin={"l": 0, "r": 0, "t": 45, "b": 0},
         legend={"orientation": "h", "yanchor": "bottom", "y": 1.02, "xanchor": "right", "x": 1},
     )
