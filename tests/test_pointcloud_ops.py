@@ -5,7 +5,13 @@ import open3d as o3d
 
 from utils.filter_ops import apply_pass_through_filter, apply_voxel_downsample
 from utils.feature_ops import run_surface_curvature
-from utils.segmentation_ops import run_dbscan_clustering, segment_by_curvature_range
+from utils.segmentation_ops import (
+    run_dbscan_clustering,
+    run_euclidean_clustering,
+    run_fast_euclidean_clustering,
+    run_kmeans_clustering,
+    segment_by_curvature_range,
+)
 
 
 def _build_point_cloud(points: np.ndarray) -> o3d.geometry.PointCloud:
@@ -56,6 +62,66 @@ def test_dbscan_output_dimensions_match_input() -> None:
     assert len(labels) == len(cloud.points)
     assert len(colored.points) == len(cloud.points)
     assert num_clusters >= 1
+
+
+def test_kmeans_output_dimensions_match_input() -> None:
+    rng = np.random.default_rng(11)
+    cluster_a = rng.normal(loc=[0.0, 0.0, 0.0], scale=0.03, size=(150, 3))
+    cluster_b = rng.normal(loc=[1.0, 1.0, 1.0], scale=0.03, size=(150, 3))
+    cluster_c = rng.normal(loc=[-1.0, 0.8, -0.8], scale=0.03, size=(150, 3))
+    points = np.vstack([cluster_a, cluster_b, cluster_c])
+    cloud = _build_point_cloud(points)
+
+    result = run_kmeans_clustering(cloud, k=3, max_iterations=300, tolerance=1e-6, random_seed=42)
+
+    assert len(result.labels) == len(cloud.points)
+    assert len(result.colored_cloud.points) == len(cloud.points)
+    assert result.num_clusters == 3
+    assert result.centroids.shape == (3, 3)
+    assert result.inertia >= 0.0
+
+
+def test_euclidean_clustering_output_dimensions_match_input() -> None:
+    rng = np.random.default_rng(27)
+    cluster_a = rng.normal(loc=[0.0, 0.0, 0.0], scale=0.02, size=(160, 3))
+    cluster_b = rng.normal(loc=[0.7, 0.7, 0.7], scale=0.02, size=(160, 3))
+    points = np.vstack([cluster_a, cluster_b])
+    cloud = _build_point_cloud(points)
+
+    result = run_euclidean_clustering(
+        cloud,
+        tolerance=0.08,
+        min_cluster_size=30,
+        max_cluster_size=1000,
+    )
+
+    assert len(result.labels) == len(cloud.points)
+    assert len(result.colored_cloud.points) == len(cloud.points)
+    assert result.num_clusters >= 1
+    assert result.cluster_sizes.shape[0] == result.num_clusters
+    assert np.all(result.cluster_sizes >= 30)
+
+
+def test_fast_euclidean_clustering_output_dimensions_match_input() -> None:
+    rng = np.random.default_rng(91)
+    cluster_a = rng.normal(loc=[0.0, 0.0, 0.0], scale=0.02, size=(140, 3))
+    cluster_b = rng.normal(loc=[0.8, 0.8, 0.8], scale=0.02, size=(140, 3))
+    points = np.vstack([cluster_a, cluster_b])
+    cloud = _build_point_cloud(points)
+
+    result = run_fast_euclidean_clustering(
+        cloud,
+        tolerance=0.08,
+        max_n=80,
+        min_cluster_size=20,
+        max_cluster_size=1000,
+    )
+
+    assert len(result.labels) == len(cloud.points)
+    assert len(result.colored_cloud.points) == len(cloud.points)
+    assert result.num_clusters >= 1
+    assert result.cluster_sizes.shape[0] == result.num_clusters
+    assert np.all(result.cluster_sizes >= 20)
 
 
 def test_surface_curvature_output_size_and_range() -> None:

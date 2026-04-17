@@ -23,6 +23,9 @@ from utils import (
     load_point_cloud_from_upload,
     point_cloud_to_bytes,
     run_dbscan_clustering,
+    run_euclidean_clustering,
+    run_fast_euclidean_clustering,
+    run_kmeans_clustering,
     run_global_registration,
     run_icp_registration,
     run_plane_segmentation,
@@ -295,7 +298,14 @@ def _render_filter_tab() -> None:
 
     elif method == "半径滤波":
         nb_points = st.number_input("半径内最小点数", min_value=1, max_value=512, value=16)
-        radius = st.number_input("搜索半径", min_value=0.001, max_value=10.0, value=0.05, step=0.001, format="%.4f")
+        radius = st.number_input(
+            "搜索半径",
+            min_value=0.001,
+            max_value=10.0,
+            value=0.05,
+            step=0.001,
+            format="%.4f",
+        )
         if st.button("应用半径滤波", use_container_width=True):
             result_clouds = _apply_operation(
                 "半径滤波",
@@ -336,7 +346,14 @@ def _render_downsample_tab() -> None:
     result_clouds: tuple[o3d.geometry.PointCloud, o3d.geometry.PointCloud] | None = None
 
     if method == "体素下采样":
-        voxel_size = st.number_input("体素尺寸", min_value=0.001, max_value=5.0, value=0.02, step=0.001, format="%.4f")
+        voxel_size = st.number_input(
+            "体素尺寸",
+            min_value=0.001,
+            max_value=5.0,
+            value=0.02,
+            step=0.001,
+            format="%.4f",
+        )
         if st.button("应用体素下采样", use_container_width=True):
             result_clouds = _apply_operation(
                 "体素下采样",
@@ -735,16 +752,31 @@ def _render_curvature_tab() -> None:
 
 
 def _render_cluster_tab() -> None:
-    st.subheader("聚类（DBSCAN）")
+    st.subheader("聚类")
 
-    eps = st.number_input("邻域半径 eps", min_value=0.001, max_value=10.0, value=0.05, step=0.001, format="%.4f")
-    min_points = st.number_input("最小簇点数", min_value=1, max_value=1000, value=20)
+    source_current = st.session_state.source_current
+    if source_current is None:
+        st.info("请先加载源点云。")
+        return
 
-    if st.button("运行 DBSCAN", use_container_width=True):
-        source_current = st.session_state.source_current
-        if source_current is None:
-            st.warning("请先加载源点云。")
-        else:
+    method = st.selectbox(
+        "聚类算法",
+        options=["DBSCAN", "KMeans", "Euclidean", "Fast Euclidean"],
+        key="cluster_method",
+    )
+
+    if method == "DBSCAN":
+        eps = st.number_input(
+            "邻域半径 eps",
+            min_value=0.001,
+            max_value=10.0,
+            value=0.05,
+            step=0.001,
+            format="%.4f",
+        )
+        min_points = st.number_input("最小簇点数", min_value=1, max_value=1000, value=20)
+
+        if st.button("运行 DBSCAN", use_container_width=True):
             try:
                 clustered, labels, num_clusters = run_dbscan_clustering(
                     source_current,
@@ -759,10 +791,174 @@ def _render_cluster_tab() -> None:
                 st.session_state.cluster_count = num_clusters
                 noise_ratio = float(np.mean(labels < 0)) if labels.size else 0.0
                 summary = (
-                    f"聚类完成: 识别 {num_clusters} 个簇, "
+                    f"DBSCAN 完成: 识别 {num_clusters} 个簇, "
                     f"噪声点比例 {noise_ratio * 100:.2f}%"
                 )
                 st.success(summary)
+    elif method == "KMeans":
+        k = st.number_input("聚类数 k", min_value=1, max_value=1000, value=3)
+        max_iterations = st.number_input("最大迭代次数", min_value=1, max_value=500000, value=300)
+        tolerance = st.number_input(
+            "收敛阈值 tolerance",
+            min_value=1e-10,
+            max_value=1.0,
+            value=1e-5,
+            step=1e-6,
+            format="%.8f",
+        )
+        random_seed = st.number_input("随机种子", min_value=0, max_value=1000000000, value=42)
+
+        if st.button("运行 KMeans", use_container_width=True):
+            try:
+                result = run_kmeans_clustering(
+                    source_current,
+                    k=int(k),
+                    max_iterations=int(max_iterations),
+                    tolerance=float(tolerance),
+                    random_seed=int(random_seed),
+                )
+            except ValueError as exc:
+                st.error(f"KMeans 聚类失败: {exc}")
+            else:
+                st.session_state.source_clustered = result.colored_cloud
+                st.session_state.source_cluster_labels = result.labels
+                st.session_state.cluster_count = result.num_clusters
+                st.success(
+                    f"KMeans 完成: 簇数={result.num_clusters}, "
+                    f"迭代={result.n_iterations}, inertia={result.inertia:.6e}"
+                )
+                st.caption(
+                    "质心坐标（前 5 个）:\n"
+                    + np.array2string(
+                        result.centroids[:5],
+                        formatter={"float_kind": lambda x: f"{x: .6f}"},
+                    )
+                )
+    elif method == "Euclidean":
+        tolerance = st.number_input(
+            "聚类半径 tolerance",
+            min_value=0.000001,
+            max_value=10.0,
+            value=0.05,
+            step=0.0001,
+            format="%.6f",
+        )
+        min_cluster_size = st.number_input(
+            "最小簇点数",
+            min_value=1,
+            max_value=1000000,
+            value=20,
+        )
+        max_cluster_size = st.number_input(
+            "最大簇点数",
+            min_value=1,
+            max_value=100000000,
+            value=100000,
+        )
+
+        if st.button("运行欧式聚类", use_container_width=True):
+            try:
+                result = run_euclidean_clustering(
+                    source_current,
+                    tolerance=float(tolerance),
+                    min_cluster_size=int(min_cluster_size),
+                    max_cluster_size=int(max_cluster_size),
+                )
+            except ValueError as exc:
+                st.error(f"欧式聚类失败: {exc}")
+            else:
+                st.session_state.source_clustered = result.colored_cloud
+                st.session_state.source_cluster_labels = result.labels
+                st.session_state.cluster_count = result.num_clusters
+
+                noise_ratio = float(np.mean(result.labels < 0)) if result.labels.size else 0.0
+                st.success(
+                    f"欧式聚类完成: 簇数={result.num_clusters}, "
+                    f"噪声点比例={noise_ratio * 100:.2f}%"
+                )
+
+                if result.cluster_sizes.size:
+                    sorted_sizes = np.sort(result.cluster_sizes)[::-1]
+                    st.caption(
+                        f"簇大小统计: min={int(sorted_sizes.min())}, "
+                        f"max={int(sorted_sizes.max())}, "
+                        f"mean={float(sorted_sizes.mean()):.2f}"
+                    )
+                    st.caption(
+                        "前 10 个簇大小（降序）: "
+                        + np.array2string(sorted_sizes[:10], separator=", ")
+                    )
+                else:
+                    st.warning("未找到满足大小约束的簇，请调整半径或簇大小阈值。")
+    else:
+        tolerance = st.number_input(
+            "聚类半径 tolerance",
+            min_value=0.000001,
+            max_value=10.0,
+            value=0.05,
+            step=0.0001,
+            format="%.6f",
+            key="fast_euclidean_tolerance",
+        )
+        max_n = st.number_input(
+            "邻域最大点数 max_n",
+            min_value=1,
+            max_value=20000,
+            value=50,
+            key="fast_euclidean_max_n",
+        )
+        min_cluster_size = st.number_input(
+            "最小簇点数",
+            min_value=1,
+            max_value=1000000,
+            value=20,
+            key="fast_euclidean_min_cluster_size",
+        )
+        max_cluster_size = st.number_input(
+            "最大簇点数",
+            min_value=1,
+            max_value=100000000,
+            value=100000,
+            key="fast_euclidean_max_cluster_size",
+        )
+
+        if st.button("运行快速欧式聚类", use_container_width=True):
+            try:
+                result = run_fast_euclidean_clustering(
+                    source_current,
+                    tolerance=float(tolerance),
+                    max_n=int(max_n),
+                    min_cluster_size=int(min_cluster_size),
+                    max_cluster_size=int(max_cluster_size),
+                )
+            except ValueError as exc:
+                st.error(f"快速欧式聚类失败: {exc}")
+            else:
+                st.session_state.source_clustered = result.colored_cloud
+                st.session_state.source_cluster_labels = result.labels
+                st.session_state.cluster_count = result.num_clusters
+
+                noise_ratio = float(np.mean(result.labels < 0)) if result.labels.size else 0.0
+                st.success(
+                    f"快速欧式聚类完成: 簇数={result.num_clusters}, "
+                    f"噪声点比例={noise_ratio * 100:.2f}%"
+                )
+
+                if result.cluster_sizes.size:
+                    sorted_sizes = np.sort(result.cluster_sizes)[::-1]
+                    st.caption(
+                        f"簇大小统计: min={int(sorted_sizes.min())}, "
+                        f"max={int(sorted_sizes.max())}, "
+                        f"mean={float(sorted_sizes.mean()):.2f}"
+                    )
+                    st.caption(
+                        "前 10 个簇大小（降序）: "
+                        + np.array2string(sorted_sizes[:10], separator=", ")
+                    )
+                else:
+                    st.warning(
+                        "未找到满足大小约束的簇，请调整半径、max_n 或簇大小阈值。"
+                    )
 
     if st.session_state.source_clustered is not None:
         st.plotly_chart(
