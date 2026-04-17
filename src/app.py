@@ -759,22 +759,43 @@ def _render_cluster_tab() -> None:
         st.info("请先加载源点云。")
         return
 
+    method_map = {
+        "DBSCAN(密度聚类)": "DBSCAN",
+        "KMeans(K均值聚类)": "KMeans",
+        "Euclidean(欧式聚类)": "Euclidean",
+        "Fast Euclidean(快速欧式聚类)": "Fast Euclidean",
+    }
+
     method = st.selectbox(
         "聚类算法",
-        options=["DBSCAN", "KMeans", "Euclidean", "Fast Euclidean"],
+        options=list(method_map.keys()),
+        format_func=lambda x: x,
         key="cluster_method",
     )
+    method_key = method_map[method]
 
-    if method == "DBSCAN":
+    if method_key == "DBSCAN":
+        st.caption(
+            "密度聚类用法: 适合按密度自动分簇，能识别噪声点。"
+            "先从较小的 eps 开始调参，簇碎可适当增大 eps；"
+            "噪声过多可减小 min_points。"
+        )
         eps = st.number_input(
-            "邻域半径 eps",
+            "邻域半径 eps（点与点的邻近距离阈值）",
             min_value=0.001,
             max_value=10.0,
             value=0.05,
             step=0.001,
             format="%.4f",
+            help="半径越大，越容易把相邻区域合并为同一簇。",
         )
-        min_points = st.number_input("最小簇点数", min_value=1, max_value=1000, value=20)
+        min_points = st.number_input(
+            "最小核心点邻域点数 min_points",
+            min_value=1,
+            max_value=1000,
+            value=20,
+            help="成为核心点所需的最少邻域点数，越大越严格。",
+        )
 
         if st.button("运行 DBSCAN", use_container_width=True):
             try:
@@ -795,18 +816,41 @@ def _render_cluster_tab() -> None:
                     f"噪声点比例 {noise_ratio * 100:.2f}%"
                 )
                 st.success(summary)
-    elif method == "KMeans":
-        k = st.number_input("聚类数 k", min_value=1, max_value=1000, value=3)
-        max_iterations = st.number_input("最大迭代次数", min_value=1, max_value=500000, value=300)
+    elif method_key == "KMeans":
+        st.caption(
+            "K均值聚类用法: 适合已知大致簇数量的场景，速度快。"
+            "k 过小会欠分割，k 过大可能过分割。"
+        )
+        k = st.number_input(
+            "聚类数 k（目标簇数量）",
+            min_value=1,
+            max_value=1000,
+            value=3,
+            help="需要预先指定簇数量。",
+        )
+        max_iterations = st.number_input(
+            "最大迭代次数",
+            min_value=1,
+            max_value=500000,
+            value=300,
+            help="达到该次数后停止迭代。",
+        )
         tolerance = st.number_input(
-            "收敛阈值 tolerance",
+            "收敛阈值 tolerance（质心位移阈值）",
             min_value=1e-10,
             max_value=1.0,
             value=1e-5,
             step=1e-6,
             format="%.8f",
+            help="质心最大位移小于该阈值时停止。",
         )
-        random_seed = st.number_input("随机种子", min_value=0, max_value=1000000000, value=42)
+        random_seed = st.number_input(
+            "随机种子",
+            min_value=0,
+            max_value=1000000000,
+            value=42,
+            help="用于初始化中心点，固定后结果可复现。",
+        )
 
         if st.button("运行 KMeans", use_container_width=True):
             try:
@@ -834,26 +878,33 @@ def _render_cluster_tab() -> None:
                         formatter={"float_kind": lambda x: f"{x: .6f}"},
                     )
                 )
-    elif method == "Euclidean":
+    elif method_key == "Euclidean":
+        st.caption(
+            "欧式聚类（半径连通）用法: 通过半径邻域连通扩展形成簇。"
+            "适合几何上互相分离的目标，通常比 DBSCAN 更直观。"
+        )
         tolerance = st.number_input(
-            "聚类半径 tolerance",
+            "聚类半径 tolerance（近邻搜索半径）",
             min_value=0.000001,
             max_value=10.0,
             value=0.05,
             step=0.0001,
             format="%.6f",
+            help="两个点在该半径内则认为连通，半径越大簇越容易合并。",
         )
         min_cluster_size = st.number_input(
-            "最小簇点数",
+            "最小簇点数 min_cluster_size",
             min_value=1,
             max_value=1000000,
             value=20,
+            help="小于该点数的连通域将被视为噪声。",
         )
         max_cluster_size = st.number_input(
-            "最大簇点数",
+            "最大簇点数 max_cluster_size",
             min_value=1,
             max_value=100000000,
             value=100000,
+            help="大于该点数的连通域会被忽略，可用于排除大背景。",
         )
 
         if st.button("运行欧式聚类", use_container_width=True):
@@ -890,36 +941,44 @@ def _render_cluster_tab() -> None:
                     )
                 else:
                     st.warning("未找到满足大小约束的簇，请调整半径或簇大小阈值。")
-    else:
+    elif method_key == "Fast Euclidean":
+        st.caption(
+            "快速欧式聚类（Hybrid近邻）用法: 与欧式聚类类似，但每次近邻搜索只取最多 max_n 个点。"
+            "在大点云上通常更快，可通过 max_n 平衡速度与完整性。"
+        )
         tolerance = st.number_input(
-            "聚类半径 tolerance",
+            "聚类半径 tolerance（近邻搜索半径）",
             min_value=0.000001,
             max_value=10.0,
             value=0.05,
             step=0.0001,
             format="%.6f",
             key="fast_euclidean_tolerance",
+            help="半径越大，簇更容易合并。",
         )
         max_n = st.number_input(
-            "邻域最大点数 max_n",
+            "邻域最大点数 max_n（单次近邻搜索上限）",
             min_value=1,
             max_value=20000,
             value=50,
             key="fast_euclidean_max_n",
+            help="值越大越接近标准欧式聚类，值越小速度通常更快。",
         )
         min_cluster_size = st.number_input(
-            "最小簇点数",
+            "最小簇点数 min_cluster_size",
             min_value=1,
             max_value=1000000,
             value=20,
             key="fast_euclidean_min_cluster_size",
+            help="小于该点数的连通域将被视为噪声。",
         )
         max_cluster_size = st.number_input(
-            "最大簇点数",
+            "最大簇点数 max_cluster_size",
             min_value=1,
             max_value=100000000,
             value=100000,
             key="fast_euclidean_max_cluster_size",
+            help="大于该点数的连通域会被忽略。",
         )
 
         if st.button("运行快速欧式聚类", use_container_width=True):
