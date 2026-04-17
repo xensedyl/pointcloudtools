@@ -21,22 +21,19 @@ def render_point_cloud_chart(
     *,
     key: str | None = None,
 ) -> None:
-    total_points = point_count(point_cloud)
-    shown_points = min(total_points, UI_MAX_RENDER_POINTS)
+    if st.session_state.get("render_use_sampling", False):
+        max_points: int | None = int(st.session_state.get("render_max_points", 20000))
+    else:
+        max_points = UI_MAX_RENDER_POINTS
     st.plotly_chart(
         build_point_cloud_figure(
             point_cloud,
             title,
-            max_points=UI_MAX_RENDER_POINTS,
+            max_points=max_points,
         ),
         use_container_width=True,
         key=key,
     )
-    if total_points > UI_MAX_RENDER_POINTS:
-        st.caption(
-            f"为保证 UI 流畅，当前仅显示 {shown_points:,}/{total_points:,} 点"
-            f"（> {UI_MAX_RENDER_POINTS:,} 时自动压缩显示）"
-        )
 
 
 def render_before_after(
@@ -64,6 +61,25 @@ def render_before_after(
 
 def render_sidebar() -> None:
     st.sidebar.header("数据输入")
+
+    st.sidebar.subheader("显示设置")
+    st.sidebar.checkbox(
+        "快速显示模式（抽样渲染）",
+        key="render_use_sampling",
+        help="仅影响前端显示速度，不影响算法处理与导出结果。",
+    )
+    if st.session_state.render_use_sampling:
+        st.sidebar.number_input(
+            "抽样显示点数上限",
+            min_value=1000,
+            max_value=2_000_000,
+            value=int(st.session_state.get("render_max_points", 20000)),
+            step=1000,
+            key="render_max_points",
+            help="点数越小越流畅；仅用于显示。",
+        )
+
+    st.sidebar.divider()
 
     allowed_types = [ext.lstrip(".") for ext in sorted(SUPPORTED_EXTENSIONS)]
 

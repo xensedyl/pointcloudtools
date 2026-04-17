@@ -46,6 +46,8 @@ def init_state() -> None:
         "workflow_steps": [],
         "curvature_last_radius": None,
         "curvature_last_min_neighbors": None,
+        "render_use_sampling": False,
+        "render_max_points": 20000,
     }
     for key, value in defaults.items():
         if key not in st.session_state:
@@ -149,7 +151,8 @@ def load_source(uploaded_file: Any | None) -> None:
         return
 
     st.session_state.source_name = uploaded_file.name
-    st.session_state.source_original = clone_point_cloud(point_cloud)
+    # Keep one original instance and one working copy to reduce load-time copying.
+    st.session_state.source_original = point_cloud
     st.session_state.source_current = clone_point_cloud(point_cloud)
     clear_analysis_state()
     clear_registration_state()

@@ -6,7 +6,7 @@
 - 平面拟合结果可视化（点云 + 半透明拟合平面）
 - 球体拟合结果可视化（点云 + 半透明拟合球面）
 
-所有函数均支持大点云自动降采样（默认上限 20000 点）以保证前端渲染流畅。
+所有函数均支持可选降采样（默认不降采样）。
 """
 from __future__ import annotations
 
@@ -15,7 +15,9 @@ import open3d as o3d
 import plotly.graph_objects as go
 
 
-DEFAULT_MAX_POINTS = 20_000
+DEFAULT_MAX_POINTS: int | None = None
+# point size
+DEFAULT_MARKER_SIZE = 1.0
 
 _SCENE_BG = "rgb(230,232,236)"
 
@@ -58,8 +60,8 @@ def _build_scene(points: np.ndarray) -> dict[str, object]:
     }
 
 
-def _sample_indices(num_points: int, max_points: int) -> np.ndarray:
-    if num_points <= max_points:
+def _sample_indices(num_points: int, max_points: int | None) -> np.ndarray:
+    if max_points is None or max_points <= 0 or num_points <= max_points:
         return np.arange(num_points)
 
     return np.linspace(0, num_points - 1, max_points, dtype=int)
@@ -72,7 +74,7 @@ def _to_rgb_strings(colors: np.ndarray) -> list[str]:
 
 def _extract_points_and_colors(
     point_cloud: o3d.geometry.PointCloud,
-    max_points: int,
+    max_points: int | None,
     fallback_color: tuple[float, float, float],
 ) -> tuple[np.ndarray, np.ndarray]:
     points = np.asarray(point_cloud.points)
@@ -102,7 +104,7 @@ def _extract_points_and_colors(
 def build_point_cloud_figure(
     point_cloud: o3d.geometry.PointCloud,
     title: str,
-    max_points: int = DEFAULT_MAX_POINTS,
+    max_points: int | None = DEFAULT_MAX_POINTS,
 ) -> go.Figure:
     sampled_points, sampled_colors = _extract_points_and_colors(
         point_cloud=point_cloud,
@@ -120,7 +122,7 @@ def build_point_cloud_figure(
                 z=sampled_points[:, 2],
                 mode="markers",
                 marker={
-                    "size": 2.5,
+                    "size": DEFAULT_MARKER_SIZE,
                     "opacity": 0.9,
                     "color": _to_rgb_strings(sampled_colors),
                 },
@@ -150,7 +152,7 @@ def build_registration_figure(
     source: o3d.geometry.PointCloud,
     target: o3d.geometry.PointCloud,
     title: str,
-    max_points: int = DEFAULT_MAX_POINTS,
+    max_points: int | None = DEFAULT_MAX_POINTS,
 ) -> go.Figure:
     source_points, _ = _extract_points_and_colors(
         point_cloud=source,
@@ -172,7 +174,7 @@ def build_registration_figure(
                 y=source_points[:, 1],
                 z=source_points[:, 2],
                 mode="markers",
-                marker={"size": 2.5, "opacity": 0.85, "color": "rgb(52,114,235)"},
+                marker={"size": DEFAULT_MARKER_SIZE, "opacity": 0.85, "color": "rgb(52,114,235)"},
                 name="Source",
             ),
             go.Scatter3d(
@@ -180,7 +182,7 @@ def build_registration_figure(
                 y=target_points[:, 1],
                 z=target_points[:, 2],
                 mode="markers",
-                marker={"size": 2.5, "opacity": 0.85, "color": "rgb(227,78,78)"},
+                marker={"size": DEFAULT_MARKER_SIZE, "opacity": 0.85, "color": "rgb(227,78,78)"},
                 name="Target",
             ),
         ]
@@ -207,7 +209,7 @@ def build_plane_fit_figure(
     inlier_cloud: o3d.geometry.PointCloud,
     plane_model: np.ndarray,
     title: str,
-    max_points: int = DEFAULT_MAX_POINTS,
+    max_points: int | None = DEFAULT_MAX_POINTS,
 ) -> go.Figure:
     source_points, _ = _extract_points_and_colors(
         point_cloud=source_cloud,
@@ -227,7 +229,7 @@ def build_plane_fit_figure(
             y=source_points[:, 1],
             z=source_points[:, 2],
             mode="markers",
-            marker={"size": 2, "opacity": 0.35, "color": "rgb(160,160,160)"},
+            marker={"size": max(1.0, DEFAULT_MARKER_SIZE - 0.2), "opacity": 0.35, "color": "rgb(160,160,160)"},
             name="All Points",
         )
     )
@@ -237,7 +239,7 @@ def build_plane_fit_figure(
             y=inlier_points[:, 1],
             z=inlier_points[:, 2],
             mode="markers",
-            marker={"size": 2.5, "opacity": 0.9, "color": "rgb(55,200,85)"},
+            marker={"size": DEFAULT_MARKER_SIZE, "opacity": 0.9, "color": "rgb(55,200,85)"},
             name="Plane Inliers",
         )
     )
@@ -280,7 +282,7 @@ def build_sphere_fit_figure(
     center: np.ndarray,
     radius: float,
     title: str,
-    max_points: int = DEFAULT_MAX_POINTS,
+    max_points: int | None = DEFAULT_MAX_POINTS,
 ) -> go.Figure:
     source_points, _ = _extract_points_and_colors(
         point_cloud=source_cloud,
@@ -300,7 +302,7 @@ def build_sphere_fit_figure(
             y=source_points[:, 1],
             z=source_points[:, 2],
             mode="markers",
-            marker={"size": 2, "opacity": 0.35, "color": "rgb(170,170,170)"},
+            marker={"size": max(1.0, DEFAULT_MARKER_SIZE - 0.2), "opacity": 0.35, "color": "rgb(170,170,170)"},
             name="All Points",
         )
     )
@@ -310,7 +312,7 @@ def build_sphere_fit_figure(
             y=inlier_points[:, 1],
             z=inlier_points[:, 2],
             mode="markers",
-            marker={"size": 2.5, "opacity": 0.9, "color": "rgb(55,120,235)"},
+            marker={"size": DEFAULT_MARKER_SIZE, "opacity": 0.9, "color": "rgb(55,120,235)"},
             name="Sphere Inliers",
         )
     )
