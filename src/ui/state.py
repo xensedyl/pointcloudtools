@@ -1,0 +1,145 @@
+"""Session state and data loading helpers."""
+from __future__ import annotations
+
+from typing import Any, Callable
+
+import numpy as np
+import open3d as o3d
+import streamlit as st
+
+from utils import clone_point_cloud, load_point_cloud_from_upload
+
+
+def point_count(point_cloud: o3d.geometry.PointCloud | None) -> int:
+    if point_cloud is None:
+        return 0
+    return int(np.asarray(point_cloud.points).shape[0])
+
+
+def init_state() -> None:
+    defaults = {
+        "source_name": None,
+        "target_name": None,
+        "source_original": None,
+        "source_current": None,
+        "source_clustered": None,
+        "source_cluster_labels": None,
+        "source_cropped": None,
+        "plane_inlier_cloud": None,
+        "plane_outlier_cloud": None,
+        "plane_model": None,
+        "sphere_inlier_cloud": None,
+        "sphere_outlier_cloud": None,
+        "sphere_center": None,
+        "sphere_radius": None,
+        "curvature_values": None,
+        "curvature_colored_cloud": None,
+        "curvature_valid_ratio": None,
+        "curvature_segmented_cloud": None,
+        "curvature_selected_cloud": None,
+        "curvature_selected_ratio": None,
+        "target_cloud": None,
+        "coarse_registration_result": None,
+        "registration_result": None,
+        "registered_source": None,
+        "cluster_count": 0,
+    }
+    for key, value in defaults.items():
+        if key not in st.session_state:
+            st.session_state[key] = value
+
+
+def clear_analysis_state() -> None:
+    st.session_state.source_clustered = None
+    st.session_state.source_cluster_labels = None
+    st.session_state.source_cropped = None
+    st.session_state.plane_inlier_cloud = None
+    st.session_state.plane_outlier_cloud = None
+    st.session_state.plane_model = None
+    st.session_state.sphere_inlier_cloud = None
+    st.session_state.sphere_outlier_cloud = None
+    st.session_state.sphere_center = None
+    st.session_state.sphere_radius = None
+    st.session_state.curvature_values = None
+    st.session_state.curvature_colored_cloud = None
+    st.session_state.curvature_valid_ratio = None
+    st.session_state.curvature_segmented_cloud = None
+    st.session_state.curvature_selected_cloud = None
+    st.session_state.curvature_selected_ratio = None
+    st.session_state.cluster_count = 0
+
+
+def clear_registration_state() -> None:
+    st.session_state.coarse_registration_result = None
+    st.session_state.registration_result = None
+    st.session_state.registered_source = None
+
+
+def reset_processing_state() -> None:
+    if st.session_state.source_original is not None:
+        st.session_state.source_current = clone_point_cloud(st.session_state.source_original)
+    clear_analysis_state()
+    clear_registration_state()
+
+
+def load_source(uploaded_file: Any | None) -> None:
+    if uploaded_file is None:
+        st.sidebar.warning("请先选择源点云文件。")
+        return
+
+    try:
+        point_cloud = load_point_cloud_from_upload(uploaded_file.getvalue(), uploaded_file.name)
+    except ValueError as exc:
+        st.sidebar.error(str(exc))
+        return
+
+    st.session_state.source_name = uploaded_file.name
+    st.session_state.source_original = clone_point_cloud(point_cloud)
+    st.session_state.source_current = clone_point_cloud(point_cloud)
+    clear_analysis_state()
+    clear_registration_state()
+    st.sidebar.success(f"已加载源点云: {uploaded_file.name}")
+
+
+def load_target(uploaded_file: Any | None) -> None:
+    if uploaded_file is None:
+        st.sidebar.warning("请先选择目标点云文件。")
+        return
+
+    try:
+        point_cloud = load_point_cloud_from_upload(uploaded_file.getvalue(), uploaded_file.name)
+    except ValueError as exc:
+        st.sidebar.error(str(exc))
+        return
+
+    st.session_state.target_name = uploaded_file.name
+    st.session_state.target_cloud = point_cloud
+    clear_registration_state()
+    st.sidebar.success(f"已加载目标点云: {uploaded_file.name}")
+
+
+def apply_operation(
+    operation_name: str,
+    operation: Callable[[o3d.geometry.PointCloud], o3d.geometry.PointCloud],
+) -> tuple[o3d.geometry.PointCloud, o3d.geometry.PointCloud] | None:
+    source_current = st.session_state.source_current
+    if source_current is None:
+        st.warning("请先加载源点云。")
+        return None
+
+    before_cloud = clone_point_cloud(source_current)
+    before_count = point_count(before_cloud)
+
+    try:
+        processed_cloud = operation(clone_point_cloud(source_current))
+    except ValueError as exc:
+        st.error(f"{operation_name}失败: {exc}")
+        return None
+
+    st.session_state.source_current = processed_cloud
+    clear_analysis_state()
+    clear_registration_state()
+
+    after_count = point_count(processed_cloud)
+    st.success(f"{operation_name}完成: {before_count:,} -> {after_count:,} 点")
+    return before_cloud, processed_cloud

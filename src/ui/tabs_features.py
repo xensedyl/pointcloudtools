@@ -1,0 +1,156 @@
+"""Feature-related tabs (curvature and segmentation)."""
+from __future__ import annotations
+
+import numpy as np
+import streamlit as st
+
+from utils import (
+    build_point_cloud_figure,
+    clone_point_cloud,
+    run_surface_curvature,
+    segment_by_curvature_range,
+)
+
+from .config import UI_FLOAT_FORMAT
+from .state import clear_analysis_state, clear_registration_state
+
+
+def render_curvature_tab() -> None:
+    st.subheader("点云曲率")
+
+    source_current = st.session_state.source_current
+    if source_current is None:
+        st.info("请先加载源点云。")
+        return
+
+    radius = st.number_input(
+        "曲率搜索半径",
+        min_value=0.00000001,
+        max_value=1000.0,
+        value=0.003,
+        step=0.0001,
+        format=UI_FLOAT_FORMAT,
+        key="curvature_radius",
+    )
+    min_neighbors = st.number_input(
+        "最小邻域点数",
+        min_value=3,
+        max_value=2000000,
+        value=6,
+        step=1,
+        key="curvature_min_neighbors",
+    )
+
+    if st.button("计算曲率", use_container_width=True):
+        try:
+            result = run_surface_curvature(
+                source_current,
+                radius=float(radius),
+                min_neighbors=int(min_neighbors),
+            )
+        except ValueError as exc:
+            st.error(f"曲率计算失败: {exc}")
+        else:
+            st.session_state.curvature_values = result.curvature
+            st.session_state.curvature_colored_cloud = result.colored_cloud
+            st.session_state.curvature_valid_ratio = result.valid_ratio
+
+            valid_curvature = result.curvature[result.curvature > 0]
+            if valid_curvature.size == 0:
+                st.warning("曲率计算完成，但有效曲率点为 0。建议增大搜索半径。")
+            else:
+                st.success(
+                    f"曲率计算完成: valid_ratio={result.valid_ratio * 100:.2f}%, "
+                    f"min={valid_curvature.min():.6e}, "
+                    f"max={valid_curvature.max():.6e}, "
+                    f"mean={valid_curvature.mean():.6e}"
+                )
+
+    curvature_cloud = st.session_state.curvature_colored_cloud
+    curvature_values = st.session_state.curvature_values
+    valid_ratio = st.session_state.curvature_valid_ratio
+
+    if curvature_cloud is not None and curvature_values is not None:
+        st.plotly_chart(
+            build_point_cloud_figure(curvature_cloud, "曲率热力图（Jet）"),
+            use_container_width=True,
+        )
+
+        valid_curvature = curvature_values[curvature_values > 0]
+        if valid_curvature.size > 0:
+            c1, c2, c3, c4 = st.columns(4)
+            c1.metric("有效点比例", f"{(valid_ratio or 0.0) * 100:.2f}%")
+            c2.metric("最小曲率", f"{valid_curvature.min():.3e}")
+            c3.metric("最大曲率", f"{valid_curvature.max():.3e}")
+            c4.metric("平均曲率", f"{valid_curvature.mean():.3e}")
+
+            hist, bin_edges = np.histogram(valid_curvature, bins=60)
+            st.bar_chart(
+                data={
+                    "curvature_center": 0.5 * (bin_edges[:-1] + bin_edges[1:]),
+                    "count": hist,
+                },
+                x="curvature_center",
+                y="count",
+            )
+
+            st.markdown("#### 根据曲率分割")
+            curv_min = float(valid_curvature.min())
+            curv_max = float(valid_curvature.max())
+            range_step = max((curv_max - curv_min) / 500.0, 1e-10)
+
+            range_min, range_max = st.slider(
+                "曲率分割范围",
+                min_value=curv_min,
+                max_value=curv_max,
+                value=(curv_min, curv_max),
+                step=float(range_step),
+                format=UI_FLOAT_FORMAT,
+                key="curvature_range_slider",
+            )
+
+            apply_to_current = st.checkbox(
+                "分割后将选中结果更新为当前点云",
+                value=False,
+                key="curvature_apply_to_current",
+            )
+
+            if st.button("执行曲率分割", use_container_width=True):
+                try:
+                    seg_result = segment_by_curvature_range(
+                        point_cloud=source_current,
+                        curvature=curvature_values,
+                        lower_threshold=float(range_min),
+                        upper_threshold=float(range_max),
+                    )
+                except ValueError as exc:
+                    st.error(f"曲率分割失败: {exc}")
+                else:
+                    st.session_state.curvature_segmented_cloud = seg_result.colored_cloud
+                    st.session_state.curvature_selected_cloud = seg_result.selected_cloud
+                    st.session_state.curvature_selected_ratio = seg_result.selected_ratio_valid
+
+                    st.success(
+                        f"曲率分割完成: 曲率百分比(在有效曲率点中)="
+                        f"{seg_result.selected_ratio_valid * 100:.2f}% "
+                        f"| 总点占比={seg_result.selected_ratio_total * 100:.2f}% "
+                        f"| 范围=[{seg_result.lower_threshold:.8e}, {seg_result.upper_threshold:.8e}]"
+                    )
+
+                    if apply_to_current:
+                        st.session_state.source_current = clone_point_cloud(seg_result.selected_cloud)
+                        clear_analysis_state()
+                        clear_registration_state()
+                        st.success("已将曲率分割选中结果应用到当前点云。")
+
+    segmented_cloud = st.session_state.curvature_segmented_cloud
+    if segmented_cloud is not None:
+        st.plotly_chart(
+            build_point_cloud_figure(
+                segmented_cloud,
+                "曲率分割结果（红色=选中，灰色=未选中）",
+            ),
+            use_container_width=True,
+        )
+        selected_ratio = st.session_state.curvature_selected_ratio or 0.0
+        st.caption(f"当前分割选中比例: {selected_ratio * 100:.2f}%")
