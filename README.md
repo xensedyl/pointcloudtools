@@ -7,6 +7,7 @@
 - 点云聚类：DBSCAN 聚类（支持噪声点）
 - 点云配准：ICP（点到点 / 点到面）
 - 结果可视化与导出（PLY/PCD/XYZ）
+- 处理流程脚本导出（将 Web 操作流程导出为可复现 Python 脚本）
 
 ## 目录结构
 
@@ -80,6 +81,36 @@ python -m pytest
 
 - 输入：`.ply`, `.pcd`, `.xyz`, `.xyzn`, `.xyzrgb`, `.pts`,  `.txt`
 - 导出：`PLY`, `PCD`, `XYZ`
+
+## 导出处理流程脚本
+
+在 Web UI 的 `导出` 标签页中，除了导出点云文件外，还支持导出处理流程脚本：
+
+- 按钮：`下载处理流程脚本 (.py)`
+- 默认文件名：`pointcloud_workflow_export.py`
+- 用途：复现你在 Web 中对点云的处理链路（滤波、下采样、裁剪、分割、聚类、配准等）
+
+### 记录规则
+
+- 仅记录会“更新当前点云”或“更新配准结果”的操作步骤。
+- 对于带“应用到当前点云”选项的功能，只有勾选后才会写入流程。
+- 重新加载源点云或执行“重置到原始源点云”会清空已记录流程。
+
+### 脚本执行示例
+
+```bash
+# 仅复现 Source 处理流程
+python pointcloud_workflow_export.py \
+  --source data/source.ply \
+  --output output/processed_source.ply
+
+# 包含配准流程（粗配准 / ICP）时
+python pointcloud_workflow_export.py \
+  --source data/source.ply \
+  --target data/target.ply \
+  --output output/processed_source.ply \
+  --registration-output output/registered_source.ply
+```
 
 ## 工程规范说明
 
