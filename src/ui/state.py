@@ -43,10 +43,61 @@ def init_state() -> None:
         "registration_result": None,
         "registered_source": None,
         "cluster_count": 0,
+        "workflow_steps": [],
+        "curvature_last_radius": None,
+        "curvature_last_min_neighbors": None,
     }
     for key, value in defaults.items():
         if key not in st.session_state:
             st.session_state[key] = value
+
+
+def _normalize_workflow_value(value: Any) -> Any:
+    if isinstance(value, np.generic):
+        return value.item()
+    if isinstance(value, np.ndarray):
+        return value.tolist()
+    if isinstance(value, dict):
+        return {str(key): _normalize_workflow_value(val) for key, val in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_normalize_workflow_value(val) for val in value]
+    return value
+
+
+def record_workflow_step(
+    *,
+    category: str,
+    op: str,
+    params: dict[str, Any],
+    title: str | None = None,
+) -> None:
+    steps = st.session_state.get("workflow_steps")
+    if not isinstance(steps, list):
+        steps = []
+        st.session_state.workflow_steps = steps
+
+    step: dict[str, Any] = {
+        "category": category,
+        "op": op,
+        "params": _normalize_workflow_value(params),
+    }
+    if title:
+        step["title"] = title
+    steps.append(step)
+
+
+def clear_workflow_steps() -> None:
+    st.session_state.workflow_steps = []
+
+
+def clear_registration_workflow_steps() -> None:
+    steps = st.session_state.get("workflow_steps")
+    if not isinstance(steps, list):
+        st.session_state.workflow_steps = []
+        return
+    st.session_state.workflow_steps = [
+        step for step in steps if step.get("category") != "registration"
+    ]
 
 
 def clear_analysis_state() -> None:
@@ -66,6 +117,8 @@ def clear_analysis_state() -> None:
     st.session_state.curvature_segmented_cloud = None
     st.session_state.curvature_selected_cloud = None
     st.session_state.curvature_selected_ratio = None
+    st.session_state.curvature_last_radius = None
+    st.session_state.curvature_last_min_neighbors = None
     st.session_state.cluster_count = 0
 
 
@@ -73,6 +126,7 @@ def clear_registration_state() -> None:
     st.session_state.coarse_registration_result = None
     st.session_state.registration_result = None
     st.session_state.registered_source = None
+    clear_registration_workflow_steps()
 
 
 def reset_processing_state() -> None:
@@ -80,6 +134,7 @@ def reset_processing_state() -> None:
         st.session_state.source_current = clone_point_cloud(st.session_state.source_original)
     clear_analysis_state()
     clear_registration_state()
+    clear_workflow_steps()
 
 
 def load_source(uploaded_file: Any | None) -> None:
@@ -98,6 +153,7 @@ def load_source(uploaded_file: Any | None) -> None:
     st.session_state.source_current = clone_point_cloud(point_cloud)
     clear_analysis_state()
     clear_registration_state()
+    clear_workflow_steps()
     st.sidebar.success(f"已加载源点云: {uploaded_file.name}")
 
 
@@ -121,6 +177,7 @@ def load_target(uploaded_file: Any | None) -> None:
 def apply_operation(
     operation_name: str,
     operation: Callable[[o3d.geometry.PointCloud], o3d.geometry.PointCloud],
+    workflow_step: dict[str, Any] | None = None,
 ) -> tuple[o3d.geometry.PointCloud, o3d.geometry.PointCloud] | None:
     source_current = st.session_state.source_current
     if source_current is None:
@@ -139,6 +196,16 @@ def apply_operation(
     st.session_state.source_current = processed_cloud
     clear_analysis_state()
     clear_registration_state()
+    if workflow_step is not None:
+        op = workflow_step.get("op")
+        params = workflow_step.get("params", {})
+        if isinstance(op, str) and isinstance(params, dict):
+            record_workflow_step(
+                category=str(workflow_step.get("category", "source")),
+                op=op,
+                params=params,
+                title=workflow_step.get("title"),
+            )
 
     after_count = point_count(processed_cloud)
     st.success(f"{operation_name}完成: {before_count:,} -> {after_count:,} 点")

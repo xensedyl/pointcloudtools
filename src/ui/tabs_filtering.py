@@ -48,6 +48,15 @@ def render_filter_tab() -> None:
                     nb_neighbors=int(nb_neighbors),
                     std_ratio=float(std_ratio),
                 ),
+                workflow_step={
+                    "category": "source",
+                    "op": "apply_statistical_filter",
+                    "title": "统计滤波",
+                    "params": {
+                        "nb_neighbors": int(nb_neighbors),
+                        "std_ratio": float(std_ratio),
+                    },
+                },
             )
 
     elif method == "半径滤波":
@@ -68,6 +77,15 @@ def render_filter_tab() -> None:
                     nb_points=int(nb_points),
                     radius=float(radius),
                 ),
+                workflow_step={
+                    "category": "source",
+                    "op": "apply_radius_filter",
+                    "title": "半径滤波",
+                    "params": {
+                        "nb_points": int(nb_points),
+                        "radius": float(radius),
+                    },
+                },
             )
 
     else:
@@ -97,6 +115,16 @@ def render_filter_tab() -> None:
                     min_value=float(min_value),
                     max_value=float(max_value),
                 ),
+                workflow_step={
+                    "category": "source",
+                    "op": "apply_pass_through_filter",
+                    "title": "PassThrough滤波",
+                    "params": {
+                        "axis": str(axis),
+                        "min_value": float(min_value),
+                        "max_value": float(max_value),
+                    },
+                },
             )
 
     if result_clouds is not None:
@@ -126,6 +154,12 @@ def render_downsample_tab() -> None:
             result_clouds = apply_operation(
                 "体素下采样",
                 lambda cloud: apply_voxel_downsample(cloud, voxel_size=float(voxel_size)),
+                workflow_step={
+                    "category": "source",
+                    "op": "apply_voxel_downsample",
+                    "title": "体素下采样",
+                    "params": {"voxel_size": float(voxel_size)},
+                },
             )
 
     elif method == "均匀下采样":
@@ -134,6 +168,12 @@ def render_downsample_tab() -> None:
             result_clouds = apply_operation(
                 "均匀下采样",
                 lambda cloud: apply_uniform_downsample(cloud, every_k_points=int(every_k_points)),
+                workflow_step={
+                    "category": "source",
+                    "op": "apply_uniform_downsample",
+                    "title": "均匀下采样",
+                    "params": {"every_k_points": int(every_k_points)},
+                },
             )
 
     else:
@@ -142,6 +182,12 @@ def render_downsample_tab() -> None:
             result_clouds = apply_operation(
                 "随机下采样",
                 lambda cloud: apply_random_downsample(cloud, sampling_ratio=float(ratio)),
+                workflow_step={
+                    "category": "source",
+                    "op": "apply_random_downsample",
+                    "title": "随机下采样",
+                    "params": {"sampling_ratio": float(ratio)},
+                },
             )
 
     if result_clouds is not None:
@@ -247,6 +293,19 @@ def render_crop_tab() -> None:
                 z_min=float(z_min),
                 z_max=float(z_max),
             ),
+            workflow_step={
+                "category": "source",
+                "op": "apply_axis_aligned_crop",
+                "title": "点云裁剪",
+                "params": {
+                    "x_min": float(x_min),
+                    "x_max": float(x_max),
+                    "y_min": float(y_min),
+                    "y_max": float(y_max),
+                    "z_min": float(z_min),
+                    "z_max": float(z_max),
+                },
+            },
         )
         if result_clouds is not None:
             st.session_state.source_cropped = clone_point_cloud(result_clouds[1])

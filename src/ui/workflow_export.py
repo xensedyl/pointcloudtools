@@ -1,0 +1,315 @@
+"""Generate reproducible workflow Python script from UI operation history."""
+from __future__ import annotations
+
+import json
+from typing import Any
+
+
+def _literal(value: Any) -> str:
+    return json.dumps(value, ensure_ascii=False)
+
+
+def _script_prelude() -> str:
+    return """\
+from __future__ import annotations
+
+import argparse
+from pathlib import Path
+
+import numpy as np
+import open3d as o3d
+
+from utils import (
+    apply_axis_aligned_crop,
+    apply_pass_through_filter,
+    apply_random_downsample,
+    apply_radius_filter,
+    apply_statistical_filter,
+    apply_uniform_downsample,
+    apply_voxel_downsample,
+    run_dbscan_clustering,
+    run_euclidean_clustering,
+    run_fast_euclidean_clustering,
+    run_global_registration,
+    run_icp_registration,
+    run_kmeans_clustering,
+    run_plane_segmentation,
+    run_surface_curvature,
+    run_sphere_segmentation,
+    segment_by_curvature_range,
+)
+
+
+def _select_non_noise(point_cloud: o3d.geometry.PointCloud, labels: np.ndarray) -> o3d.geometry.PointCloud:
+    selected_indices = np.flatnonzero(labels >= 0).astype(np.int32)
+    if selected_indices.size == 0:
+        raise ValueError("No non-noise cluster points selected.")
+    return point_cloud.select_by_index(selected_indices.tolist())
+
+
+def run_pipeline(
+    source_path: str,
+    output_path: str,
+    target_path: str | None = None,
+    registration_output_path: str | None = None,
+) -> None:
+    source = o3d.io.read_point_cloud(source_path)
+    if source.is_empty():
+        raise ValueError(f"Source point cloud is empty: {source_path}")
+
+    current = source
+    registration_result = None
+
+"""
+
+
+def _script_main() -> str:
+    return """
+    # Export processed current point cloud
+    out_parent = Path(output_path).parent
+    if str(out_parent) not in {"", "."}:
+        out_parent.mkdir(parents=True, exist_ok=True)
+    ok = o3d.io.write_point_cloud(output_path, current)
+    if not ok:
+        raise RuntimeError(f"Failed to write processed cloud to: {output_path}")
+
+    # Optional export for registration result
+    if registration_output_path and registration_result is not None:
+        reg_parent = Path(registration_output_path).parent
+        if str(reg_parent) not in {"", "."}:
+            reg_parent.mkdir(parents=True, exist_ok=True)
+        ok_reg = o3d.io.write_point_cloud(registration_output_path, registration_result.transformed_source)
+        if not ok_reg:
+            raise RuntimeError(
+                f"Failed to write registration cloud to: {registration_output_path}"
+            )
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Replay point cloud workflow exported from Streamlit UI.")
+    parser.add_argument("--source", required=True, help="Input source point cloud path.")
+    parser.add_argument("--output", required=True, help="Output path for processed source cloud.")
+    parser.add_argument("--target", default=None, help="Input target point cloud path for registration.")
+    parser.add_argument(
+        "--registration-output",
+        default=None,
+        help="Output path for registered source cloud (when registration steps exist).",
+    )
+    args = parser.parse_args()
+
+    run_pipeline(
+        source_path=args.source,
+        output_path=args.output,
+        target_path=args.target,
+        registration_output_path=args.registration_output,
+    )
+
+
+if __name__ == "__main__":
+    main()
+"""
+
+
+def _emit_source_step(step: dict[str, Any]) -> list[str]:
+    op = step.get("op")
+    params = step.get("params", {})
+    lines: list[str] = []
+
+    if op == "apply_statistical_filter":
+        lines.append(
+            "    current = apply_statistical_filter("
+            f"current, nb_neighbors={_literal(params.get('nb_neighbors'))}, "
+            f"std_ratio={_literal(params.get('std_ratio'))})"
+        )
+    elif op == "apply_radius_filter":
+        lines.append(
+            "    current = apply_radius_filter("
+            f"current, nb_points={_literal(params.get('nb_points'))}, "
+            f"radius={_literal(params.get('radius'))})"
+        )
+    elif op == "apply_pass_through_filter":
+        lines.append(
+            "    current = apply_pass_through_filter("
+            f"current, axis={_literal(params.get('axis'))}, "
+            f"min_value={_literal(params.get('min_value'))}, "
+            f"max_value={_literal(params.get('max_value'))})"
+        )
+    elif op == "apply_voxel_downsample":
+        lines.append(
+            "    current = apply_voxel_downsample("
+            f"current, voxel_size={_literal(params.get('voxel_size'))})"
+        )
+    elif op == "apply_uniform_downsample":
+        lines.append(
+            "    current = apply_uniform_downsample("
+            f"current, every_k_points={_literal(params.get('every_k_points'))})"
+        )
+    elif op == "apply_random_downsample":
+        lines.append(
+            "    current = apply_random_downsample("
+            f"current, sampling_ratio={_literal(params.get('sampling_ratio'))})"
+        )
+    elif op == "apply_axis_aligned_crop":
+        lines.append(
+            "    current = apply_axis_aligned_crop("
+            "current, "
+            f"x_min={_literal(params.get('x_min'))}, x_max={_literal(params.get('x_max'))}, "
+            f"y_min={_literal(params.get('y_min'))}, y_max={_literal(params.get('y_max'))}, "
+            f"z_min={_literal(params.get('z_min'))}, z_max={_literal(params.get('z_max'))})"
+        )
+    elif op == "run_plane_segmentation":
+        lines.append(
+            "    _plane_result = run_plane_segmentation("
+            "current, "
+            f"distance_threshold={_literal(params.get('distance_threshold'))}, "
+            f"ransac_n={_literal(params.get('ransac_n'))}, "
+            f"num_iterations={_literal(params.get('num_iterations'))})"
+        )
+        lines.append("    current = _plane_result.inlier_cloud")
+    elif op == "run_sphere_segmentation":
+        lines.append(
+            "    _sphere_result = run_sphere_segmentation("
+            "current, "
+            f"distance_threshold={_literal(params.get('distance_threshold'))}, "
+            f"num_iterations={_literal(params.get('num_iterations'))}, "
+            f"min_inliers={_literal(params.get('min_inliers'))})"
+        )
+        lines.append("    current = _sphere_result.inlier_cloud")
+    elif op == "segment_by_curvature_range":
+        lines.append(
+            "    _curvature_result = run_surface_curvature("
+            "current, "
+            f"radius={_literal(params.get('curvature_radius'))}, "
+            f"min_neighbors={_literal(params.get('curvature_min_neighbors'))})"
+        )
+        lines.append(
+            "    _curv_segment = segment_by_curvature_range("
+            "point_cloud=current, "
+            "curvature=_curvature_result.curvature, "
+            f"lower_threshold={_literal(params.get('lower_threshold'))}, "
+            f"upper_threshold={_literal(params.get('upper_threshold'))})"
+        )
+        lines.append("    current = _curv_segment.selected_cloud")
+    elif op == "run_dbscan_clustering_select_non_noise":
+        lines.append(
+            "    _dbscan_colored, _dbscan_labels, _ = run_dbscan_clustering("
+            "current, "
+            f"eps={_literal(params.get('eps'))}, "
+            f"min_points={_literal(params.get('min_points'))})"
+        )
+        lines.append("    current = _select_non_noise(current, _dbscan_labels)")
+    elif op == "run_kmeans_clustering_select_all":
+        lines.append(
+            "    _kmeans_result = run_kmeans_clustering("
+            "current, "
+            f"k={_literal(params.get('k'))}, "
+            f"max_iterations={_literal(params.get('max_iterations'))}, "
+            f"tolerance={_literal(params.get('tolerance'))}, "
+            f"random_seed={_literal(params.get('random_seed'))})"
+        )
+        lines.append("    current = _select_non_noise(current, _kmeans_result.labels)")
+    elif op == "run_euclidean_clustering_select_non_noise":
+        lines.append(
+            "    _euclid_result = run_euclidean_clustering("
+            "current, "
+            f"tolerance={_literal(params.get('tolerance'))}, "
+            f"min_cluster_size={_literal(params.get('min_cluster_size'))}, "
+            f"max_cluster_size={_literal(params.get('max_cluster_size'))})"
+        )
+        lines.append("    current = _select_non_noise(current, _euclid_result.labels)")
+    elif op == "run_fast_euclidean_clustering_select_non_noise":
+        lines.append(
+            "    _fast_euclid_result = run_fast_euclidean_clustering("
+            "current, "
+            f"tolerance={_literal(params.get('tolerance'))}, "
+            f"max_n={_literal(params.get('max_n'))}, "
+            f"min_cluster_size={_literal(params.get('min_cluster_size'))}, "
+            f"max_cluster_size={_literal(params.get('max_cluster_size'))})"
+        )
+        lines.append("    current = _select_non_noise(current, _fast_euclid_result.labels)")
+    return lines
+
+
+def _emit_registration_step(step: dict[str, Any]) -> list[str]:
+    op = step.get("op")
+    params = step.get("params", {})
+    lines: list[str] = []
+
+    if op == "run_global_registration":
+        lines.extend(
+            [
+                "    if target_path is None:",
+                "        raise ValueError('Registration requires --target path.')",
+                "    _target = o3d.io.read_point_cloud(target_path)",
+                "    if _target.is_empty():",
+                "        raise ValueError(f'Target point cloud is empty: {target_path}')",
+                "    _coarse_result = run_global_registration(",
+                "        source=current,",
+                "        target=_target,",
+                f"        voxel_size={_literal(params.get('voxel_size'))},",
+                f"        distance_factor={_literal(params.get('distance_factor'))},",
+                f"        ransac_n={_literal(params.get('ransac_n'))},",
+                f"        max_iteration={_literal(params.get('max_iteration'))},",
+                f"        confidence={_literal(params.get('confidence'))},",
+                "    )",
+            ]
+        )
+    elif op == "run_icp_registration":
+        initial_mode = params.get("initial_transform")
+        lines.extend(
+            [
+                "    if target_path is None:",
+                "        raise ValueError('Registration requires --target path.')",
+                "    _target = o3d.io.read_point_cloud(target_path)",
+                "    if _target.is_empty():",
+                "        raise ValueError(f'Target point cloud is empty: {target_path}')",
+            ]
+        )
+        if initial_mode == "coarse":
+            lines.append("    _initial_transform = _coarse_result.transformation")
+        elif initial_mode == "centroid":
+            lines.extend(
+                [
+                    "    _source_center = np.asarray(current.get_center(), dtype=float)",
+                    "    _target_center = np.asarray(_target.get_center(), dtype=float)",
+                    "    _initial_transform = np.eye(4)",
+                    "    _initial_transform[:3, 3] = _target_center - _source_center",
+                ]
+            )
+        else:
+            lines.append("    _initial_transform = np.eye(4)")
+        lines.extend(
+            [
+                "    registration_result = run_icp_registration(",
+                "        source=current,",
+                "        target=_target,",
+                f"        max_correspondence_distance={_literal(params.get('max_correspondence_distance'))},",
+                f"        method={_literal(params.get('method'))},",
+                f"        max_iteration={_literal(params.get('max_iteration'))},",
+                "        initial_transform=_initial_transform,",
+                "    )",
+            ]
+        )
+    return lines
+
+
+def build_workflow_script(workflow_steps: list[dict[str, Any]]) -> str:
+    lines: list[str] = [_script_prelude().rstrip()]
+
+    for idx, step in enumerate(workflow_steps, start=1):
+        title = step.get("title") or step.get("op") or "step"
+        lines.append(f"    # Step {idx}: {title}")
+        category = step.get("category")
+        if category == "registration":
+            emitted = _emit_registration_step(step)
+        else:
+            emitted = _emit_source_step(step)
+        if not emitted:
+            lines.append("    # (Skipped: unsupported operation in this exporter)")
+        else:
+            lines.extend(emitted)
+        lines.append("")
+
+    lines.append(_script_main().rstrip())
+    lines.append("")
+    return "\n".join(lines)

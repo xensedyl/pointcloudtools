@@ -7,6 +7,7 @@ import streamlit as st
 from utils import build_registration_figure, run_global_registration, run_icp_registration
 
 from .config import UI_FLOAT_FORMAT
+from .state import record_workflow_step
 
 
 def render_registration_tab() -> None:
@@ -96,6 +97,18 @@ def render_registration_tab() -> None:
             st.error(f"粗配准失败: {exc}")
         else:
             st.session_state.coarse_registration_result = coarse_result
+            record_workflow_step(
+                category="registration",
+                op="run_global_registration",
+                title="粗配准",
+                params={
+                    "voxel_size": float(coarse_voxel),
+                    "distance_factor": float(coarse_distance_factor),
+                    "ransac_n": int(coarse_ransac_n),
+                    "max_iteration": int(coarse_iterations),
+                    "confidence": float(coarse_confidence),
+                },
+            )
             st.success(
                 f"粗配准完成: fitness={coarse_result.fitness:.4f}, "
                 f"inlier_rmse={coarse_result.inlier_rmse:.6f}"
@@ -139,6 +152,29 @@ def render_registration_tab() -> None:
             else:
                 st.session_state.registration_result = icp_result
                 st.session_state.registered_source = icp_result.transformed_source
+                record_workflow_step(
+                    category="registration",
+                    op="run_global_registration",
+                    title="粗配准",
+                    params={
+                        "voxel_size": float(coarse_voxel),
+                        "distance_factor": float(coarse_distance_factor),
+                        "ransac_n": int(coarse_ransac_n),
+                        "max_iteration": int(coarse_iterations),
+                        "confidence": float(coarse_confidence),
+                    },
+                )
+                record_workflow_step(
+                    category="registration",
+                    op="run_icp_registration",
+                    title="ICP 精配准（初值=粗配准）",
+                    params={
+                        "max_correspondence_distance": float(icp_corr),
+                        "method": str(icp_method),
+                        "max_iteration": int(icp_iter),
+                        "initial_transform": "coarse",
+                    },
+                )
                 st.success(
                     f"完整配准完成: ICP fitness={icp_result.fitness:.4f}, "
                     f"inlier_rmse={icp_result.inlier_rmse:.6f}"
@@ -213,6 +249,22 @@ def render_registration_tab() -> None:
 
         st.session_state.registration_result = result
         st.session_state.registered_source = result.transformed_source
+        initial_mode = "identity"
+        if use_coarse_as_init and coarse_result is not None:
+            initial_mode = "coarse"
+        elif use_centroid_init:
+            initial_mode = "centroid"
+        record_workflow_step(
+            category="registration",
+            op="run_icp_registration",
+            title="ICP 精配准",
+            params={
+                "max_correspondence_distance": float(max_corr),
+                "method": str(method),
+                "max_iteration": int(max_iter),
+                "initial_transform": initial_mode,
+            },
+        )
         st.success(
             f"ICP 完成: fitness={result.fitness:.4f}, inlier_rmse={result.inlier_rmse:.6f}"
         )

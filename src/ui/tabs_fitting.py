@@ -13,7 +13,11 @@ from utils import (
 )
 
 from .config import UI_FLOAT_FORMAT
-from .state import clear_analysis_state, clear_registration_state
+from .state import (
+    clear_analysis_state,
+    clear_registration_state,
+    record_workflow_step,
+)
 
 
 def render_plane_fit_tab() -> None:
@@ -72,6 +76,17 @@ def render_plane_fit_tab() -> None:
                 st.session_state.source_current = clone_point_cloud(result.inlier_cloud)
                 clear_analysis_state()
                 clear_registration_state()
+                record_workflow_step(
+                    category="source",
+                    op="run_plane_segmentation",
+                    title="平面拟合（更新为平面内点）",
+                    params={
+                        "distance_threshold": float(distance_threshold),
+                        "ransac_n": int(ransac_n),
+                        "num_iterations": int(num_iterations),
+                        "select": "inlier",
+                    },
+                )
                 st.success("已将平面内点应用到当前点云。")
 
     inlier_cloud = st.session_state.plane_inlier_cloud
@@ -145,6 +160,17 @@ def render_sphere_fit_tab() -> None:
                 st.session_state.source_current = clone_point_cloud(result.inlier_cloud)
                 clear_analysis_state()
                 clear_registration_state()
+                record_workflow_step(
+                    category="source",
+                    op="run_sphere_segmentation",
+                    title="球体拟合（更新为球内点）",
+                    params={
+                        "distance_threshold": float(distance_threshold),
+                        "num_iterations": int(num_iterations),
+                        "min_inliers": int(min_inliers),
+                        "select": "inlier",
+                    },
+                )
                 st.success("已将球内点应用到当前点云。")
 
     inlier_cloud = st.session_state.sphere_inlier_cloud

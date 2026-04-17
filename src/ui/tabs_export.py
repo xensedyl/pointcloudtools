@@ -4,6 +4,7 @@ from __future__ import annotations
 import streamlit as st
 
 from utils import point_cloud_to_bytes
+from .workflow_export import build_workflow_script
 
 
 def render_export_tab() -> None:
@@ -41,3 +42,24 @@ def render_export_tab() -> None:
                 mime="application/octet-stream",
                 use_container_width=True,
             )
+
+    st.divider()
+    st.markdown("#### 导出处理流程脚本")
+    workflow_steps = st.session_state.get("workflow_steps", [])
+    if not isinstance(workflow_steps, list):
+        workflow_steps = []
+
+    if not workflow_steps:
+        st.info("当前没有可导出的处理流程。请先执行会更新当前点云/配准结果的操作。")
+        return
+
+    script_text = build_workflow_script(workflow_steps)
+    st.caption(f"已记录处理步骤: {len(workflow_steps)}")
+    st.code(script_text, language="python")
+    st.download_button(
+        label="下载处理流程脚本 (.py)",
+        data=script_text.encode("utf-8"),
+        file_name="pointcloud_workflow_export.py",
+        mime="text/x-python",
+        use_container_width=True,
+    )

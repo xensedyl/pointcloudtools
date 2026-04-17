@@ -14,7 +14,11 @@ from utils import (
 )
 
 from .config import UI_FLOAT_FORMAT
-from .state import clear_analysis_state, clear_registration_state
+from .state import (
+    clear_analysis_state,
+    clear_registration_state,
+    record_workflow_step,
+)
 
 
 def render_cluster_tab() -> None:
@@ -97,6 +101,15 @@ def render_cluster_tab() -> None:
                         st.session_state.source_current = clone_point_cloud(selected_cloud)
                         clear_analysis_state()
                         clear_registration_state()
+                        record_workflow_step(
+                            category="source",
+                            op="run_dbscan_clustering_select_non_noise",
+                            title="DBSCAN 聚类（保留有效簇）",
+                            params={
+                                "eps": float(eps),
+                                "min_points": int(min_points),
+                            },
+                        )
                         st.success("已将 DBSCAN 有效簇点应用到当前点云。")
 
     elif method_key == "KMeans":
@@ -171,6 +184,17 @@ def render_cluster_tab() -> None:
                         st.session_state.source_current = clone_point_cloud(selected_cloud)
                         clear_analysis_state()
                         clear_registration_state()
+                        record_workflow_step(
+                            category="source",
+                            op="run_kmeans_clustering_select_all",
+                            title="KMeans 聚类（更新为聚类结果点集）",
+                            params={
+                                "k": int(k),
+                                "max_iterations": int(max_iterations),
+                                "tolerance": float(tolerance),
+                                "random_seed": int(random_seed),
+                            },
+                        )
                         st.success("已将 KMeans 聚类结果应用到当前点云。")
 
     elif method_key == "Euclidean":
@@ -246,6 +270,16 @@ def render_cluster_tab() -> None:
                         st.session_state.source_current = clone_point_cloud(selected_cloud)
                         clear_analysis_state()
                         clear_registration_state()
+                        record_workflow_step(
+                            category="source",
+                            op="run_euclidean_clustering_select_non_noise",
+                            title="欧式聚类（保留有效簇）",
+                            params={
+                                "tolerance": float(tolerance),
+                                "min_cluster_size": int(min_cluster_size),
+                                "max_cluster_size": int(max_cluster_size),
+                            },
+                        )
                         st.success("已将欧式聚类有效簇点应用到当前点云。")
 
     else:
@@ -336,6 +370,17 @@ def render_cluster_tab() -> None:
                         st.session_state.source_current = clone_point_cloud(selected_cloud)
                         clear_analysis_state()
                         clear_registration_state()
+                        record_workflow_step(
+                            category="source",
+                            op="run_fast_euclidean_clustering_select_non_noise",
+                            title="快速欧式聚类（保留有效簇）",
+                            params={
+                                "tolerance": float(tolerance),
+                                "max_n": int(max_n),
+                                "min_cluster_size": int(min_cluster_size),
+                                "max_cluster_size": int(max_cluster_size),
+                            },
+                        )
                         st.success("已将快速欧式聚类有效簇点应用到当前点云。")
 
     if st.session_state.source_clustered is not None:

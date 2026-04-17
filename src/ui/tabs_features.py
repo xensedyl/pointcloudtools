@@ -12,7 +12,11 @@ from utils import (
 )
 
 from .config import UI_FLOAT_FORMAT
-from .state import clear_analysis_state, clear_registration_state
+from .state import (
+    clear_analysis_state,
+    clear_registration_state,
+    record_workflow_step,
+)
 
 
 def render_curvature_tab() -> None:
@@ -54,6 +58,8 @@ def render_curvature_tab() -> None:
             st.session_state.curvature_values = result.curvature
             st.session_state.curvature_colored_cloud = result.colored_cloud
             st.session_state.curvature_valid_ratio = result.valid_ratio
+            st.session_state.curvature_last_radius = float(radius)
+            st.session_state.curvature_last_min_neighbors = int(min_neighbors)
 
             valid_curvature = result.curvature[result.curvature > 0]
             if valid_curvature.size == 0:
@@ -138,9 +144,28 @@ def render_curvature_tab() -> None:
                     )
 
                     if apply_to_current:
+                        effective_radius = st.session_state.get("curvature_last_radius")
+                        effective_min_neighbors = st.session_state.get(
+                            "curvature_last_min_neighbors"
+                        )
+                        if effective_radius is None:
+                            effective_radius = float(radius)
+                        if effective_min_neighbors is None:
+                            effective_min_neighbors = int(min_neighbors)
                         st.session_state.source_current = clone_point_cloud(seg_result.selected_cloud)
                         clear_analysis_state()
                         clear_registration_state()
+                        record_workflow_step(
+                            category="source",
+                            op="segment_by_curvature_range",
+                            title="曲率范围分割",
+                            params={
+                                "curvature_radius": float(effective_radius),
+                                "curvature_min_neighbors": int(effective_min_neighbors),
+                                "lower_threshold": float(range_min),
+                                "upper_threshold": float(range_max),
+                            },
+                        )
                         st.success("已将曲率分割选中结果应用到当前点云。")
 
     segmented_cloud = st.session_state.curvature_segmented_cloud
