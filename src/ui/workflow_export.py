@@ -14,10 +14,16 @@ def _script_prelude() -> str:
 from __future__ import annotations
 
 import argparse
+import sys
 from pathlib import Path
 
 import numpy as np
 import open3d as o3d
+
+# 允许从任意目录（例如 examples/）直接运行本脚本：把项目根目录加入 sys.path
+_PROJECT_ROOT = Path(__file__).resolve().parent.parent
+if str(_PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(_PROJECT_ROOT))
 
 from utils import (
     apply_axis_aligned_crop,

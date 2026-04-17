@@ -20,4 +20,4 @@ build/
 dist/
 *.egg-info/
 .streamlit/
-output/
+

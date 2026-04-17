@@ -1,6 +1,8 @@
 """Export tab."""
 from __future__ import annotations
 
+from pathlib import Path
+
 import streamlit as st
 
 from utils import point_cloud_to_bytes
@@ -63,3 +65,22 @@ def render_export_tab() -> None:
         mime="text/x-python",
         use_container_width=True,
     )
+
+    st.markdown("##### 保存到项目 examples/ 目录")
+    script_filename = st.text_input(
+        "脚本文件名",
+        value="pointcloud_workflow_export.py",
+        help="将脚本直接保存到项目 examples/ 目录，便于本地直接运行。",
+    )
+    if st.button("保存脚本到 examples/", use_container_width=True):
+        safe_name = Path(script_filename).name.strip()
+        if not safe_name:
+            st.error("文件名不能为空。")
+        elif not safe_name.endswith(".py"):
+            st.error("脚本文件名必须以 .py 结尾。")
+        else:
+            examples_dir = Path("examples")
+            examples_dir.mkdir(parents=True, exist_ok=True)
+            dst = examples_dir / safe_name
+            dst.write_text(script_text, encoding="utf-8")
+            st.success(f"已保存: {dst}")
