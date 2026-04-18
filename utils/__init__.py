@@ -16,9 +16,11 @@ from .filter_ops import (
     apply_voxel_downsample,
 )
 from .feature_ops import (
+    BoundingBoxResult,
     ConvexHullResult,
     CurvatureResult,
     NormalEstimationResult,
+    run_bounding_boxes,
     run_convex_hull,
     run_normal_estimation,
     run_surface_curvature,
@@ -48,6 +50,7 @@ from .fitting_ops import (
     run_sphere_segmentation,
 )
 from .viz_utils import (
+    build_bounding_box_figure,
     build_convex_hull_figure,
     build_normal_figure,
     build_plane_fit_figure,
@@ -58,6 +61,7 @@ from .viz_utils import (
 
 __all__ = [
     "CoarseRegistrationResult",
+    "BoundingBoxResult",
     "ConvexHullResult",
     "CurvatureResult",
     "CurvatureRangeSegmentationResult",
@@ -77,6 +81,7 @@ __all__ = [
     "apply_uniform_downsample",
     "apply_voxel_downsample",
     "build_convex_hull_figure",
+    "build_bounding_box_figure",
     "build_normal_figure",
     "build_plane_fit_figure",
     "build_point_cloud_figure",
@@ -86,6 +91,7 @@ __all__ = [
     "load_point_cloud_from_upload",
     "point_cloud_to_bytes",
     "run_dbscan_clustering",
+    "run_bounding_boxes",
     "run_euclidean_clustering",
     "run_fast_euclidean_clustering",
     "run_kmeans_clustering",

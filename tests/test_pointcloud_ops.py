@@ -4,7 +4,12 @@ import numpy as np
 import open3d as o3d
 
 from utils.filter_ops import apply_pass_through_filter, apply_voxel_downsample
-from utils.feature_ops import run_convex_hull, run_normal_estimation, run_surface_curvature
+from utils.feature_ops import (
+    run_bounding_boxes,
+    run_convex_hull,
+    run_normal_estimation,
+    run_surface_curvature,
+)
 from utils.io_utils import load_point_cloud_from_upload, point_cloud_to_bytes
 from utils.segmentation_ops import (
     run_dbscan_clustering,
@@ -324,6 +329,37 @@ def test_convex_hull_volume_fallback_works_for_non_watertight_mesh() -> None:
 
     assert np.isclose(result.surface_area, 7.0, atol=1e-6)
     assert np.isclose(result.volume, 1.0, atol=1e-6)
+
+
+def test_bounding_boxes_return_expected_geometry() -> None:
+    points = np.array(
+        [
+            [0.0, 0.0, 0.0],
+            [2.0, 0.0, 0.0],
+            [0.0, 4.0, 0.0],
+            [2.0, 4.0, 0.0],
+            [0.0, 0.0, 6.0],
+            [2.0, 0.0, 6.0],
+            [0.0, 4.0, 6.0],
+            [2.0, 4.0, 6.0],
+        ],
+        dtype=float,
+    )
+    cloud = _build_point_cloud(points)
+
+    result = run_bounding_boxes(cloud)
+
+    assert np.allclose(result.aabb_center, [1.0, 2.0, 3.0])
+    assert np.allclose(result.aabb_extent, [2.0, 4.0, 6.0])
+    assert np.allclose(result.aabb_half_extent, [1.0, 2.0, 3.0])
+    assert np.allclose(result.aabb_min_bound, [0.0, 0.0, 0.0])
+    assert np.allclose(result.aabb_max_bound, [2.0, 4.0, 6.0])
+    assert np.isclose(result.aabb_max_extent, 6.0)
+    assert result.aabb_vertices.shape == (8, 3)
+    assert result.obb_vertices.shape == (8, 3)
+    assert result.aabb_line_set.has_lines()
+    assert result.obb_line_set.has_lines()
+    assert np.allclose(np.sort(result.obb_extent), [2.0, 4.0, 6.0], atol=1e-6)
 
 
 def test_segment_by_curvature_range_returns_subset() -> None:

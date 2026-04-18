@@ -54,6 +54,46 @@ class ConvexHullResult:
     volume: float
 
 
+@dataclass(slots=True)
+class BoundingBoxResult:
+    aabb: o3d.geometry.AxisAlignedBoundingBox
+    obb: o3d.geometry.OrientedBoundingBox
+    aabb_line_set: o3d.geometry.LineSet
+    obb_line_set: o3d.geometry.LineSet
+    aabb_center: np.ndarray
+    aabb_vertices: np.ndarray
+    aabb_extent: np.ndarray
+    aabb_half_extent: np.ndarray
+    aabb_min_bound: np.ndarray
+    aabb_max_bound: np.ndarray
+    aabb_max_extent: float
+    obb_center: np.ndarray
+    obb_vertices: np.ndarray
+    obb_extent: np.ndarray
+    obb_min_bound: np.ndarray
+    obb_max_bound: np.ndarray
+    obb_rotation: np.ndarray
+
+
+_BOX_EDGE_INDICES = np.asarray(
+    [
+        [0, 1],
+        [0, 2],
+        [0, 3],
+        [1, 6],
+        [1, 7],
+        [2, 5],
+        [2, 7],
+        [3, 5],
+        [3, 6],
+        [4, 5],
+        [4, 6],
+        [4, 7],
+    ],
+    dtype=np.int32,
+)
+
+
 def _jet_colormap(normalized: np.ndarray) -> np.ndarray:
     r = np.clip(1.5 - np.abs(4.0 * normalized - 3.0), 0.0, 1.0)
     g = np.clip(1.5 - np.abs(4.0 * normalized - 2.0), 0.0, 1.0)
@@ -320,6 +360,54 @@ def run_surface_curvature(
         curvature=curvature,
         colored_cloud=curvature_cloud,
         valid_ratio=valid_ratio,
+    )
+
+
+def _build_box_line_set(
+    vertices: np.ndarray,
+    color: tuple[float, float, float],
+) -> o3d.geometry.LineSet:
+    line_set = o3d.geometry.LineSet()
+    line_set.points = o3d.utility.Vector3dVector(np.asarray(vertices, dtype=np.float64))
+    line_set.lines = o3d.utility.Vector2iVector(_BOX_EDGE_INDICES.copy())
+    line_set.colors = o3d.utility.Vector3dVector(
+        np.tile(np.asarray(color, dtype=np.float64), (_BOX_EDGE_INDICES.shape[0], 1))
+    )
+    return line_set
+
+
+def run_bounding_boxes(
+    point_cloud: o3d.geometry.PointCloud,
+) -> BoundingBoxResult:
+    if point_cloud.is_empty():
+        raise ValueError("Point cloud is empty.")
+
+    aabb = point_cloud.get_axis_aligned_bounding_box()
+    obb = point_cloud.get_oriented_bounding_box(robust=True)
+    aabb.color = (1.0, 0.0, 0.0)
+    obb.color = (0.0, 1.0, 0.0)
+
+    aabb_vertices = np.asarray(aabb.get_box_points(), dtype=np.float64)
+    obb_vertices = np.asarray(obb.get_box_points(), dtype=np.float64)
+
+    return BoundingBoxResult(
+        aabb=aabb,
+        obb=obb,
+        aabb_line_set=_build_box_line_set(aabb_vertices, (1.0, 0.0, 0.0)),
+        obb_line_set=_build_box_line_set(obb_vertices, (0.0, 1.0, 0.0)),
+        aabb_center=np.asarray(aabb.get_center(), dtype=np.float64),
+        aabb_vertices=aabb_vertices,
+        aabb_extent=np.asarray(aabb.get_extent(), dtype=np.float64),
+        aabb_half_extent=np.asarray(aabb.get_half_extent(), dtype=np.float64),
+        aabb_min_bound=np.asarray(aabb.get_min_bound(), dtype=np.float64),
+        aabb_max_bound=np.asarray(aabb.get_max_bound(), dtype=np.float64),
+        aabb_max_extent=float(aabb.get_max_extent()),
+        obb_center=np.asarray(obb.get_center(), dtype=np.float64),
+        obb_vertices=obb_vertices,
+        obb_extent=np.asarray(obb.extent, dtype=np.float64),
+        obb_min_bound=np.asarray(obb.get_min_bound(), dtype=np.float64),
+        obb_max_bound=np.asarray(obb.get_max_bound(), dtype=np.float64),
+        obb_rotation=np.asarray(obb.R, dtype=np.float64),
     )
 
 

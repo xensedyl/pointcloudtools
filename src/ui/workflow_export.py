@@ -34,6 +34,7 @@ from utils import (
     apply_uniform_downsample,
     apply_voxel_downsample,
     run_dbscan_clustering,
+    run_bounding_boxes,
     run_convex_hull,
     run_euclidean_clustering,
     run_fast_euclidean_clustering,
@@ -217,6 +218,8 @@ def _emit_source_step(step: dict[str, Any]) -> list[str]:
     elif op == "keep_convex_hull_interior_points":
         lines.append("    _convex_hull_result = run_convex_hull(current)")
         lines.append("    current = _convex_hull_result.hull_interior_cloud")
+    elif op == "run_bounding_boxes":
+        lines.append("    _bounding_box_result = run_bounding_boxes(current)")
     elif op == "segment_by_curvature_range":
         lines.append(
             "    _curvature_result = run_surface_curvature("

@@ -6,10 +6,12 @@ import open3d as o3d
 import streamlit as st
 
 from utils import (
+    build_bounding_box_figure,
     build_convex_hull_figure,
     build_normal_figure,
     build_point_cloud_figure,
     clone_point_cloud,
+    run_bounding_boxes,
     run_convex_hull,
     run_normal_estimation,
     run_surface_curvature,
@@ -574,6 +576,97 @@ def _render_convex_hull_module(source_current: o3d.geometry.PointCloud) -> None:
                 st.success("已将凸包内部点应用到当前点云。")
 
 
+def _render_bounding_box_module(source_current: o3d.geometry.PointCloud) -> None:
+    st.markdown("### 包围盒")
+    st.caption("计算并查看点云的 AABB 包围盒和 OBB 包围盒参数。")
+
+    if st.button("计算包围盒", use_container_width=True):
+        try:
+            result = run_bounding_boxes(source_current)
+        except ValueError as exc:
+            st.error(f"包围盒计算失败: {exc}")
+        else:
+            st.session_state.bounding_box_result = result
+            record_workflow_step(
+                category="source",
+                op="run_bounding_boxes",
+                title="计算包围盒",
+                params={},
+            )
+            st.success(
+                "包围盒计算完成: "
+                f"AABB 最大边长={result.aabb_max_extent:.9f} "
+                f"| OBB 边长=({result.obb_extent[0]:.9f}, {result.obb_extent[1]:.9f}, {result.obb_extent[2]:.9f})"
+            )
+
+    result = st.session_state.bounding_box_result
+    if result is None:
+        return
+
+    st.plotly_chart(
+        build_bounding_box_figure(source_current, result.aabb_line_set, "AABB 包围盒"),
+        use_container_width=True,
+    )
+    st.plotly_chart(
+        build_bounding_box_figure(source_current, result.obb_line_set, "OBB 包围盒"),
+        use_container_width=True,
+    )
+
+    st.markdown("#### AABB 包围盒")
+    c1, c2, c3, c4 = st.columns(4)
+    c1.metric("中心 X", f"{result.aabb_center[0]:.9f}")
+    c2.metric("中心 Y", f"{result.aabb_center[1]:.9f}")
+    c3.metric("中心 Z", f"{result.aabb_center[2]:.9f}")
+    c4.metric("最大范围", f"{result.aabb_max_extent:.9f}")
+    c5, c6, c7 = st.columns(3)
+    c5.metric("边长 X", f"{result.aabb_extent[0]:.9f}")
+    c6.metric("边长 Y", f"{result.aabb_extent[1]:.9f}")
+    c7.metric("边长 Z", f"{result.aabb_extent[2]:.9f}")
+    c8, c9, c10 = st.columns(3)
+    c8.metric("半边长 X", f"{result.aabb_half_extent[0]:.9f}")
+    c9.metric("半边长 Y", f"{result.aabb_half_extent[1]:.9f}")
+    c10.metric("半边长 Z", f"{result.aabb_half_extent[2]:.9f}")
+    st.caption(
+        "AABB 最小边界: "
+        f"[{result.aabb_min_bound[0]:.9f}, {result.aabb_min_bound[1]:.9f}, {result.aabb_min_bound[2]:.9f}] "
+        "| AABB 最大边界: "
+        f"[{result.aabb_max_bound[0]:.9f}, {result.aabb_max_bound[1]:.9f}, {result.aabb_max_bound[2]:.9f}]"
+    )
+    st.dataframe(
+        result.aabb_vertices,
+        use_container_width=True,
+        hide_index=True,
+    )
+
+    st.markdown("#### OBB 包围盒")
+    c11, c12, c13 = st.columns(3)
+    c11.metric("中心 X", f"{result.obb_center[0]:.9f}")
+    c12.metric("中心 Y", f"{result.obb_center[1]:.9f}")
+    c13.metric("中心 Z", f"{result.obb_center[2]:.9f}")
+    c14, c15, c16 = st.columns(3)
+    c14.metric("边长 X", f"{result.obb_extent[0]:.9f}")
+    c15.metric("边长 Y", f"{result.obb_extent[1]:.9f}")
+    c16.metric("边长 Z", f"{result.obb_extent[2]:.9f}")
+    st.caption(
+        "OBB 最小边界: "
+        f"[{result.obb_min_bound[0]:.9f}, {result.obb_min_bound[1]:.9f}, {result.obb_min_bound[2]:.9f}] "
+        "| OBB 最大边界: "
+        f"[{result.obb_max_bound[0]:.9f}, {result.obb_max_bound[1]:.9f}, {result.obb_max_bound[2]:.9f}]"
+    )
+    st.markdown("OBB 顶点")
+    st.dataframe(
+        result.obb_vertices,
+        use_container_width=True,
+        hide_index=True,
+    )
+    st.markdown("OBB 旋转矩阵")
+    st.dataframe(
+        result.obb_rotation,
+        use_container_width=True,
+        hide_index=True,
+    )
+
+
 def render_feature_tab() -> None:
     st.subheader("点云特征")
 
@@ -582,7 +675,7 @@ def render_feature_tab() -> None:
         st.info("请先加载源点云。")
         return
 
-    normal_tab, curvature_tab, hull_tab = st.tabs(["法线", "曲率", "凸包"])
+    normal_tab, curvature_tab, hull_tab, bbox_tab = st.tabs(["法线", "曲率", "凸包", "包围盒"])
 
     with normal_tab:
         _render_normal_module(source_current)
@@ -592,6 +685,9 @@ def render_feature_tab() -> None:
 
     with hull_tab:
         _render_convex_hull_module(source_current)
+
+    with bbox_tab:
+        _render_bounding_box_module(source_current)
 
 
 def render_curvature_tab() -> None:
