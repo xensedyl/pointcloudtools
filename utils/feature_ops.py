@@ -8,6 +8,7 @@
 """
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass
 from typing import Literal
 
@@ -73,6 +74,19 @@ class BoundingBoxResult:
     obb_min_bound: np.ndarray
     obb_max_bound: np.ndarray
     obb_rotation: np.ndarray
+
+
+@dataclass(slots=True)
+class ISSKeypointResult:
+    keypoint_cloud: o3d.geometry.PointCloud
+    highlighted_cloud: o3d.geometry.PointCloud
+    keypoint_indices: np.ndarray
+    keypoint_ratio: float
+    computation_ms: float
+    salient_radius: float
+    non_max_radius: float
+    gamma_21: float
+    gamma_32: float
 
 
 _BOX_EDGE_INDICES = np.asarray(
@@ -408,6 +422,70 @@ def run_bounding_boxes(
         obb_min_bound=np.asarray(obb.get_min_bound(), dtype=np.float64),
         obb_max_bound=np.asarray(obb.get_max_bound(), dtype=np.float64),
         obb_rotation=np.asarray(obb.R, dtype=np.float64),
+    )
+
+
+def run_iss_keypoints(
+    point_cloud: o3d.geometry.PointCloud,
+    *,
+    salient_radius: float,
+    non_max_radius: float,
+    gamma_21: float = 0.8,
+    gamma_32: float = 0.5,
+) -> ISSKeypointResult:
+    if point_cloud.is_empty():
+        raise ValueError("Point cloud is empty.")
+    if salient_radius <= 0:
+        raise ValueError("salient_radius must be > 0")
+    if non_max_radius <= 0:
+        raise ValueError("non_max_radius must be > 0")
+    if not (0.0 < gamma_21 < 1.0):
+        raise ValueError("gamma_21 must be between 0 and 1")
+    if not (0.0 < gamma_32 < 1.0):
+        raise ValueError("gamma_32 must be between 0 and 1")
+
+    tic = time.perf_counter()
+    keypoint_cloud = o3d.geometry.keypoint.compute_iss_keypoints(
+        point_cloud,
+        salient_radius=float(salient_radius),
+        non_max_radius=float(non_max_radius),
+        gamma_21=float(gamma_21),
+        gamma_32=float(gamma_32),
+    )
+    computation_ms = 1000.0 * (time.perf_counter() - tic)
+
+    keypoint_points = np.asarray(keypoint_cloud.points, dtype=np.float64)
+    if keypoint_points.shape[0] == 0:
+        raise ValueError("ISS keypoint extraction returned 0 keypoints. Adjust the parameters.")
+
+    keypoint_cloud = clone_point_cloud(keypoint_cloud)
+    keypoint_cloud.paint_uniform_color((1.0, 0.0, 0.0))
+
+    kdtree = o3d.geometry.KDTreeFlann(point_cloud)
+    matched_indices: list[int] = []
+    for point in keypoint_points:
+        _, idx, _ = kdtree.search_knn_vector_3d(point, 1)
+        if idx:
+            matched_indices.append(int(idx[0]))
+    keypoint_indices = np.unique(np.asarray(matched_indices, dtype=np.int32))
+
+    num_points = len(point_cloud.points)
+    colors = np.tile(np.array([0.0, 1.0, 0.0]), (num_points, 1))
+    if keypoint_indices.size > 0:
+        colors[keypoint_indices] = np.array([1.0, 0.0, 0.0])
+    highlighted_cloud = clone_point_cloud(point_cloud)
+    highlighted_cloud.colors = o3d.utility.Vector3dVector(colors.astype(np.float64))
+
+    return ISSKeypointResult(
+        keypoint_cloud=keypoint_cloud,
+        highlighted_cloud=highlighted_cloud,
+        keypoint_indices=keypoint_indices,
+        keypoint_ratio=float(keypoint_points.shape[0] / max(1, num_points)),
+        computation_ms=float(computation_ms),
+        salient_radius=float(salient_radius),
+        non_max_radius=float(non_max_radius),
+        gamma_21=float(gamma_21),
+        gamma_32=float(gamma_32),
     )
 
 

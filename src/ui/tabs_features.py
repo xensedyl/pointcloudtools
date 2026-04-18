@@ -13,6 +13,7 @@ from utils import (
     clone_point_cloud,
     run_bounding_boxes,
     run_convex_hull,
+    run_iss_keypoints,
     run_normal_estimation,
     run_surface_curvature,
     segment_by_curvature_range,
@@ -667,6 +668,137 @@ def _render_bounding_box_module(source_current: o3d.geometry.PointCloud) -> None
     )
 
 
+def _render_iss_module(source_current: o3d.geometry.PointCloud) -> None:
+    st.markdown("### ISS 关键点")
+    st.caption("使用 ISS 算法提取点云关键点，并高亮显示关键点位置。")
+
+    salient_radius = st.number_input(
+        "显著半径",
+        min_value=0.00000001,
+        max_value=1000.0,
+        value=0.2,
+        step=0.0001,
+        format=UI_FLOAT_FORMAT,
+        key="iss_salient_radius",
+    )
+    st.caption("显著半径：用于计算局部几何显著性，通常应略大于点间距。")
+    non_max_radius = st.number_input(
+        "非极大值抑制半径",
+        min_value=0.00000001,
+        max_value=1000.0,
+        value=0.2,
+        step=0.0001,
+        format=UI_FLOAT_FORMAT,
+        key="iss_non_max_radius",
+    )
+    st.caption("非极大值抑制半径：用于抑制相邻重复关键点，越大通常保留的关键点越少。")
+    gamma_21 = st.number_input(
+        "gamma_21",
+        min_value=0.000001,
+        max_value=0.999999,
+        value=0.8,
+        step=0.01,
+        format=UI_FLOAT_FORMAT,
+        key="iss_gamma_21",
+    )
+    st.caption("gamma_21：约束第二特征值与第一特征值的比例，越小筛选越严格。")
+    gamma_32 = st.number_input(
+        "gamma_32",
+        min_value=0.000001,
+        max_value=0.999999,
+        value=0.5,
+        step=0.01,
+        format=UI_FLOAT_FORMAT,
+        key="iss_gamma_32",
+    )
+    st.caption("gamma_32：约束第三特征值与第二特征值的比例，越小筛选越严格。")
+
+    if st.button("计算 ISS 关键点", use_container_width=True):
+        try:
+            result = run_iss_keypoints(
+                source_current,
+                salient_radius=float(salient_radius),
+                non_max_radius=float(non_max_radius),
+                gamma_21=float(gamma_21),
+                gamma_32=float(gamma_32),
+            )
+        except ValueError as exc:
+            st.error(f"ISS 关键点提取失败: {exc}")
+        else:
+            st.session_state.iss_keypoint_cloud = result.keypoint_cloud
+            st.session_state.iss_highlighted_cloud = result.highlighted_cloud
+            st.session_state.iss_keypoint_indices = result.keypoint_indices
+            st.session_state.iss_keypoint_ratio = result.keypoint_ratio
+            st.session_state.iss_computation_ms = result.computation_ms
+            st.session_state.iss_last_salient_radius = result.salient_radius
+            st.session_state.iss_last_non_max_radius = result.non_max_radius
+            st.session_state.iss_last_gamma_21 = result.gamma_21
+            st.session_state.iss_last_gamma_32 = result.gamma_32
+            st.success(
+                f"ISS 关键点提取完成: 关键点数={len(result.keypoint_indices):,} "
+                f"| 占比={result.keypoint_ratio * 100:.2f}% "
+                f"| 耗时={result.computation_ms:.0f} ms"
+            )
+
+    keypoint_cloud = st.session_state.iss_keypoint_cloud
+    highlighted_cloud = st.session_state.iss_highlighted_cloud
+    keypoint_indices = st.session_state.iss_keypoint_indices
+    keypoint_ratio = st.session_state.iss_keypoint_ratio
+    computation_ms = st.session_state.iss_computation_ms
+
+    if keypoint_cloud is None or highlighted_cloud is None or keypoint_indices is None:
+        return
+
+    st.plotly_chart(
+        build_point_cloud_figure(highlighted_cloud, "ISS 关键点高亮结果"),
+        use_container_width=True,
+    )
+    st.plotly_chart(
+        build_point_cloud_figure(keypoint_cloud, "ISS 关键点点云"),
+        use_container_width=True,
+    )
+
+    c1, c2, c3 = st.columns(3)
+    c1.metric("关键点数", f"{len(keypoint_indices):,}")
+    c2.metric("关键点占比", f"{(keypoint_ratio or 0.0) * 100:.2f}%")
+    c3.metric("计算耗时", f"{(computation_ms or 0.0):.0f} ms")
+
+    st.dataframe(
+        np.asarray(keypoint_cloud.points)[:20, :],
+        use_container_width=True,
+        hide_index=True,
+    )
+
+    if st.button("应用 ISS 关键点到当前点云", use_container_width=True):
+        effective_salient_radius = st.session_state.get("iss_last_salient_radius")
+        effective_non_max_radius = st.session_state.get("iss_last_non_max_radius")
+        effective_gamma_21 = st.session_state.get("iss_last_gamma_21")
+        effective_gamma_32 = st.session_state.get("iss_last_gamma_32")
+        if effective_salient_radius is None:
+            effective_salient_radius = float(salient_radius)
+        if effective_non_max_radius is None:
+            effective_non_max_radius = float(non_max_radius)
+        if effective_gamma_21 is None:
+            effective_gamma_21 = float(gamma_21)
+        if effective_gamma_32 is None:
+            effective_gamma_32 = float(gamma_32)
+        st.session_state.source_current = clone_point_cloud(keypoint_cloud)
+        clear_analysis_state()
+        clear_registration_state()
+        record_workflow_step(
+            category="source",
+            op="run_iss_keypoints",
+            title="ISS 关键点提取",
+            params={
+                "salient_radius": float(effective_salient_radius),
+                "non_max_radius": float(effective_non_max_radius),
+                "gamma_21": float(effective_gamma_21),
+                "gamma_32": float(effective_gamma_32),
+            },
+        )
+        st.success("已将 ISS 关键点应用到当前点云。")
+
+
 def render_feature_tab() -> None:
     st.subheader("点云特征")
 
@@ -675,7 +807,9 @@ def render_feature_tab() -> None:
         st.info("请先加载源点云。")
         return
 
-    normal_tab, curvature_tab, hull_tab, bbox_tab = st.tabs(["法线", "曲率", "凸包", "包围盒"])
+    normal_tab, curvature_tab, hull_tab, bbox_tab, iss_tab = st.tabs(
+        ["法线", "曲率", "凸包", "包围盒", "ISS 关键点"]
+    )
 
     with normal_tab:
         _render_normal_module(source_current)
@@ -688,6 +822,9 @@ def render_feature_tab() -> None:
 
     with bbox_tab:
         _render_bounding_box_module(source_current)
+
+    with iss_tab:
+        _render_iss_module(source_current)
 
 
 def render_curvature_tab() -> None:

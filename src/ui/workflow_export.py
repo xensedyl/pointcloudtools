@@ -36,6 +36,7 @@ from utils import (
     run_dbscan_clustering,
     run_bounding_boxes,
     run_convex_hull,
+    run_iss_keypoints,
     run_euclidean_clustering,
     run_fast_euclidean_clustering,
     run_global_registration,
@@ -220,6 +221,16 @@ def _emit_source_step(step: dict[str, Any]) -> list[str]:
         lines.append("    current = _convex_hull_result.hull_interior_cloud")
     elif op == "run_bounding_boxes":
         lines.append("    _bounding_box_result = run_bounding_boxes(current)")
+    elif op == "run_iss_keypoints":
+        lines.append(
+            "    _iss_result = run_iss_keypoints("
+            "current, "
+            f"salient_radius={_literal(params.get('salient_radius'))}, "
+            f"non_max_radius={_literal(params.get('non_max_radius'))}, "
+            f"gamma_21={_literal(params.get('gamma_21', 0.8))}, "
+            f"gamma_32={_literal(params.get('gamma_32', 0.5))})"
+        )
+        lines.append("    current = _iss_result.keypoint_cloud")
     elif op == "segment_by_curvature_range":
         lines.append(
             "    _curvature_result = run_surface_curvature("

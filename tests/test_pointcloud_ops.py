@@ -7,6 +7,7 @@ from utils.filter_ops import apply_pass_through_filter, apply_voxel_downsample
 from utils.feature_ops import (
     run_bounding_boxes,
     run_convex_hull,
+    run_iss_keypoints,
     run_normal_estimation,
     run_surface_curvature,
 )
@@ -360,6 +361,43 @@ def test_bounding_boxes_return_expected_geometry() -> None:
     assert result.aabb_line_set.has_lines()
     assert result.obb_line_set.has_lines()
     assert np.allclose(np.sort(result.obb_extent), [2.0, 4.0, 6.0], atol=1e-6)
+
+
+def test_iss_keypoints_returns_non_empty_subset() -> None:
+    face_a = []
+    face_b = []
+    axis = np.linspace(-1.0, 1.0, 25)
+    yy, zz = np.meshgrid(axis, axis)
+    xx_a = np.full_like(yy, -1.0, dtype=float)
+    xx_b = np.full_like(yy, 1.0, dtype=float)
+    face_a.append(np.column_stack([xx_a.reshape(-1), yy.reshape(-1), zz.reshape(-1)]))
+    face_b.append(np.column_stack([xx_b.reshape(-1), yy.reshape(-1), zz.reshape(-1)]))
+    xx, yy = np.meshgrid(axis, axis)
+    zz_a = np.full_like(xx, -1.0, dtype=float)
+    zz_b = np.full_like(xx, 1.0, dtype=float)
+    points = np.vstack(
+        [
+            face_a[0],
+            face_b[0],
+            np.column_stack([xx.reshape(-1), yy.reshape(-1), zz_a.reshape(-1)]),
+            np.column_stack([xx.reshape(-1), yy.reshape(-1), zz_b.reshape(-1)]),
+        ]
+    )
+    cloud = _build_point_cloud(points)
+
+    result = run_iss_keypoints(
+        cloud,
+        salient_radius=0.35,
+        non_max_radius=0.35,
+        gamma_21=0.8,
+        gamma_32=0.5,
+    )
+
+    assert len(result.keypoint_cloud.points) > 0
+    assert result.keypoint_indices.shape[0] > 0
+    assert 0.0 < result.keypoint_ratio <= 1.0
+    assert result.computation_ms >= 0.0
+    assert result.highlighted_cloud.has_colors()
 
 
 def test_segment_by_curvature_range_returns_subset() -> None:
