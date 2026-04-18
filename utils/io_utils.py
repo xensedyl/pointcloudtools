@@ -8,7 +8,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from tempfile import NamedTemporaryFile
+from tempfile import TemporaryDirectory
 
 import numpy as np
 import open3d as o3d
@@ -94,10 +94,10 @@ def load_point_cloud_from_upload(file_bytes: bytes, filename: str) -> o3d.geomet
     if suffix == ".txt":
         point_cloud = _load_txt_point_cloud(file_bytes)
     else:
-        with NamedTemporaryFile(suffix=suffix, delete=True) as temp:
-            temp.write(file_bytes)
-            temp.flush()
-            point_cloud = o3d.io.read_point_cloud(temp.name)
+        with TemporaryDirectory() as temp_dir:
+            temp_path = Path(temp_dir) / f"upload{suffix}"
+            temp_path.write_bytes(file_bytes)
+            point_cloud = o3d.io.read_point_cloud(str(temp_path))
 
     if point_cloud.is_empty():
         raise ValueError("Loaded point cloud is empty. Please check your input file.")
@@ -115,9 +115,13 @@ def point_cloud_to_bytes(
     if not extension.startswith("."):
         extension = f".{extension}"
 
-    with NamedTemporaryFile(suffix=extension, delete=True) as temp:
-        success = o3d.io.write_point_cloud(temp.name, point_cloud, write_ascii=write_ascii)
+    with TemporaryDirectory() as temp_dir:
+        temp_path = Path(temp_dir) / f"export{extension}"
+        success = o3d.io.write_point_cloud(
+            str(temp_path),
+            point_cloud,
+            write_ascii=write_ascii,
+        )
         if not success:
             raise ValueError(f"Failed to export point cloud as {extension}")
-        temp.seek(0)
-        return temp.read()
+        return temp_path.read_bytes()

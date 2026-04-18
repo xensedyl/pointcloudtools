@@ -5,6 +5,7 @@ import open3d as o3d
 
 from utils.filter_ops import apply_pass_through_filter, apply_voxel_downsample
 from utils.feature_ops import run_convex_hull, run_normal_estimation, run_surface_curvature
+from utils.io_utils import load_point_cloud_from_upload, point_cloud_to_bytes
 from utils.segmentation_ops import (
     run_dbscan_clustering,
     run_euclidean_clustering,
@@ -26,6 +27,24 @@ def _build_planar_cloud(grid_size: int = 7, z_value: float = 0.0) -> o3d.geometr
     zz = np.full_like(xx, fill_value=z_value, dtype=float)
     points = np.column_stack([xx.reshape(-1), yy.reshape(-1), zz.reshape(-1)])
     return _build_point_cloud(points.astype(float))
+
+
+def _sample_ascii_pcd_bytes() -> bytes:
+    return b"""# .PCD v0.7 - Point Cloud Data file format
+VERSION 0.7
+FIELDS x y z
+SIZE 4 4 4
+TYPE F F F
+COUNT 1 1 1
+WIDTH 3
+HEIGHT 1
+VIEWPOINT 0 0 0 1 0 0 0
+POINTS 3
+DATA ascii
+0 0 0
+1 0 0
+0 1 0
+"""
 
 
 def test_pass_through_filter_keeps_range() -> None:
@@ -56,6 +75,29 @@ def test_voxel_downsample_not_increasing_points() -> None:
     downsampled = apply_voxel_downsample(cloud, voxel_size=0.2)
 
     assert len(downsampled.points) <= len(cloud.points)
+
+
+def test_load_point_cloud_from_upload_supports_pcd() -> None:
+    cloud = load_point_cloud_from_upload(_sample_ascii_pcd_bytes(), "test.pcd")
+
+    assert len(cloud.points) == 3
+
+
+def test_point_cloud_to_bytes_supports_pcd_export() -> None:
+    cloud = _build_point_cloud(
+        np.array(
+            [
+                [0.0, 0.0, 0.0],
+                [1.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0],
+            ],
+            dtype=float,
+        )
+    )
+
+    exported = point_cloud_to_bytes(cloud, "pcd")
+
+    assert len(exported) > 0
 
 
 def test_dbscan_output_dimensions_match_input() -> None:
