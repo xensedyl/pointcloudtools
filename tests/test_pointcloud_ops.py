@@ -20,6 +20,14 @@ def _build_point_cloud(points: np.ndarray) -> o3d.geometry.PointCloud:
     return cloud
 
 
+def _build_planar_cloud(grid_size: int = 7, z_value: float = 0.0) -> o3d.geometry.PointCloud:
+    axis = np.linspace(-0.3, 0.3, grid_size)
+    xx, yy = np.meshgrid(axis, axis)
+    zz = np.full_like(xx, fill_value=z_value, dtype=float)
+    points = np.column_stack([xx.reshape(-1), yy.reshape(-1), zz.reshape(-1)])
+    return _build_point_cloud(points.astype(float))
+
+
 def test_pass_through_filter_keeps_range() -> None:
     points = np.array(
         [
@@ -152,6 +160,61 @@ def test_normal_estimation_output_size_and_unit_vectors() -> None:
     valid_normals = result.normals[np.linalg.norm(result.normals, axis=1) > 0]
     assert valid_normals.shape[0] > 0
     assert np.allclose(np.linalg.norm(valid_normals, axis=1), 1.0, atol=1e-6)
+
+
+def test_normal_estimation_aligns_with_reference_direction() -> None:
+    cloud = _build_planar_cloud(grid_size=9, z_value=0.0)
+
+    result = run_normal_estimation(
+        cloud,
+        radius=0.2,
+        min_neighbors=6,
+        max_neighbors=30,
+        orientation_method="align_direction",
+        orientation_reference=[0.0, 0.0, 1.0],
+    )
+
+    valid_normals = result.normals[np.linalg.norm(result.normals, axis=1) > 0]
+    assert valid_normals.shape[0] > 0
+    assert np.all(valid_normals[:, 2] >= -1e-8)
+
+
+def test_normal_estimation_orients_towards_camera() -> None:
+    cloud = _build_planar_cloud(grid_size=9, z_value=1.0)
+
+    result = run_normal_estimation(
+        cloud,
+        radius=0.2,
+        min_neighbors=6,
+        max_neighbors=30,
+        orientation_method="camera_location",
+        camera_location=[0.0, 0.0, 0.0],
+    )
+
+    points = np.asarray(cloud.points)
+    valid_mask = np.linalg.norm(result.normals, axis=1) > 0
+    valid_normals = result.normals[valid_mask]
+    view_dirs = -points[valid_mask]
+    assert valid_normals.shape[0] > 0
+    assert np.all(np.einsum("ij,ij->i", valid_normals, view_dirs) >= -1e-8)
+
+
+def test_normal_estimation_consistent_tangent_plane_keeps_consistent_sign() -> None:
+    cloud = _build_planar_cloud(grid_size=9, z_value=0.0)
+
+    result = run_normal_estimation(
+        cloud,
+        radius=0.2,
+        min_neighbors=6,
+        max_neighbors=30,
+        orientation_method="consistent_tangent_plane",
+        consistent_k=10,
+    )
+
+    valid_normals = result.normals[np.linalg.norm(result.normals, axis=1) > 0]
+    assert valid_normals.shape[0] > 0
+    reference = valid_normals[0]
+    assert np.all(valid_normals @ reference >= -1e-8)
 
 
 def test_segment_by_curvature_range_returns_subset() -> None:

@@ -21,6 +21,13 @@ from .state import (
     record_workflow_step,
 )
 
+_NORMAL_ORIENTATION_LABELS = {
+    "point_cloud_center": "点云中心外向",
+    "align_direction": "自定义方向",
+    "camera_location": "相机位置",
+    "consistent_tangent_plane": "一致切平面 / 最小生成树",
+}
+
 
 def _apply_normals_to_current(
     source_current: o3d.geometry.PointCloud,
@@ -30,6 +37,10 @@ def _apply_normals_to_current(
     radius: float,
     min_neighbors: int,
     max_neighbors: int,
+    orientation_method: str,
+    orientation_reference: list[float] | None,
+    camera_location: list[float] | None,
+    consistent_k: int,
 ) -> None:
     updated_cloud = clone_point_cloud(source_current)
     updated_cloud.normals = o3d.utility.Vector3dVector(normals.astype(np.float64))
@@ -44,6 +55,10 @@ def _apply_normals_to_current(
     st.session_state.normal_last_radius = float(radius)
     st.session_state.normal_last_min_neighbors = int(min_neighbors)
     st.session_state.normal_last_max_neighbors = int(max_neighbors)
+    st.session_state.normal_last_orientation_method = str(orientation_method)
+    st.session_state.normal_last_orientation_reference = orientation_reference
+    st.session_state.normal_last_camera_location = camera_location
+    st.session_state.normal_last_consistent_k = int(consistent_k)
 
     record_workflow_step(
         category="source",
@@ -53,6 +68,10 @@ def _apply_normals_to_current(
             "radius": float(radius),
             "min_neighbors": int(min_neighbors),
             "max_neighbors": int(max_neighbors),
+            "orientation_method": str(orientation_method),
+            "orientation_reference": orientation_reference,
+            "camera_location": camera_location,
+            "consistent_k": int(consistent_k),
         },
     )
     st.success("已将法线写入当前点云。")
@@ -66,9 +85,35 @@ def _sync_max_neighbors_state(state_key: str, min_neighbors: int, default_value:
     return current_value
 
 
+def _vector3_inputs(prefix: str, defaults: tuple[float, float, float]) -> list[float]:
+    col1, col2, col3 = st.columns(3)
+    x = col1.number_input(
+        "X",
+        value=float(defaults[0]),
+        step=0.1,
+        format=UI_FLOAT_FORMAT,
+        key=f"{prefix}_x",
+    )
+    y = col2.number_input(
+        "Y",
+        value=float(defaults[1]),
+        step=0.1,
+        format=UI_FLOAT_FORMAT,
+        key=f"{prefix}_y",
+    )
+    z = col3.number_input(
+        "Z",
+        value=float(defaults[2]),
+        step=0.1,
+        format=UI_FLOAT_FORMAT,
+        key=f"{prefix}_z",
+    )
+    return [float(x), float(y), float(z)]
+
+
 def _render_normal_module(source_current: o3d.geometry.PointCloud) -> None:
     st.markdown("### 法线")
-    st.caption("基于局部邻域 PCA 估计点云法线。")
+    st.caption("基于局部邻域 PCA 估计点云法线，并支持多种法线定向方式。")
 
     radius = st.number_input(
         "法线搜索半径",
@@ -99,6 +144,34 @@ def _render_normal_module(source_current: o3d.geometry.PointCloud) -> None:
         step=1,
         key="normal_max_neighbors",
     )
+    orientation_method = st.selectbox(
+        "法线定向方式",
+        options=list(_NORMAL_ORIENTATION_LABELS),
+        format_func=lambda method: _NORMAL_ORIENTATION_LABELS[method],
+        key="normal_orientation_method",
+    )
+
+    orientation_reference: list[float] | None = None
+    camera_location: list[float] | None = None
+    consistent_k = 10
+
+    if orientation_method == "align_direction":
+        st.markdown("#### 自定义方向")
+        orientation_reference = _vector3_inputs("normal_direction", (0.0, 0.0, 1.0))
+    elif orientation_method == "camera_location":
+        st.markdown("#### 相机位置")
+        camera_location = _vector3_inputs("normal_camera", (0.0, 0.0, 0.0))
+    elif orientation_method == "consistent_tangent_plane":
+        consistent_k = int(
+            st.number_input(
+                "MST / 一致切平面邻域数 k",
+                min_value=1,
+                max_value=2000000,
+                value=10,
+                step=1,
+                key="normal_consistent_k",
+            )
+        )
 
     if st.button("计算法线", use_container_width=True):
         try:
@@ -107,6 +180,10 @@ def _render_normal_module(source_current: o3d.geometry.PointCloud) -> None:
                 radius=float(radius),
                 min_neighbors=int(min_neighbors),
                 max_neighbors=int(max_neighbors),
+                orientation_method=str(orientation_method),
+                orientation_reference=orientation_reference,
+                camera_location=camera_location,
+                consistent_k=int(consistent_k),
             )
         except ValueError as exc:
             st.error(f"法线计算失败: {exc}")
@@ -117,6 +194,10 @@ def _render_normal_module(source_current: o3d.geometry.PointCloud) -> None:
             st.session_state.normal_last_radius = float(radius)
             st.session_state.normal_last_min_neighbors = int(min_neighbors)
             st.session_state.normal_last_max_neighbors = int(max_neighbors)
+            st.session_state.normal_last_orientation_method = str(orientation_method)
+            st.session_state.normal_last_orientation_reference = orientation_reference
+            st.session_state.normal_last_camera_location = camera_location
+            st.session_state.normal_last_consistent_k = int(consistent_k)
             st.success(f"法线计算完成: valid_ratio={result.valid_ratio * 100:.2f}%")
 
     normal_cloud = st.session_state.normal_cloud
@@ -138,6 +219,9 @@ def _render_normal_module(source_current: o3d.geometry.PointCloud) -> None:
     c1.metric("有效法线比例", f"{(normal_valid_ratio or 0.0) * 100:.2f}%")
     c2.metric("有效法线点数", f"{valid_normals.shape[0]:,}")
     c3.metric("总点数", f"{normal_vectors.shape[0]:,}")
+    effective_orientation_method = st.session_state.get("normal_last_orientation_method")
+    if effective_orientation_method:
+        st.caption(f"当前定向方式: {_NORMAL_ORIENTATION_LABELS.get(effective_orientation_method, effective_orientation_method)}")
 
     st.dataframe(
         valid_normals[:10, :],
@@ -149,12 +233,20 @@ def _render_normal_module(source_current: o3d.geometry.PointCloud) -> None:
         effective_radius = st.session_state.get("normal_last_radius")
         effective_min_neighbors = st.session_state.get("normal_last_min_neighbors")
         effective_max_neighbors = st.session_state.get("normal_last_max_neighbors")
+        effective_orientation_method = st.session_state.get("normal_last_orientation_method")
+        effective_orientation_reference = st.session_state.get("normal_last_orientation_reference")
+        effective_camera_location = st.session_state.get("normal_last_camera_location")
+        effective_consistent_k = st.session_state.get("normal_last_consistent_k")
         if effective_radius is None:
             effective_radius = float(radius)
         if effective_min_neighbors is None:
             effective_min_neighbors = int(min_neighbors)
         if effective_max_neighbors is None:
             effective_max_neighbors = int(max_neighbors)
+        if effective_orientation_method is None:
+            effective_orientation_method = str(orientation_method)
+        if effective_consistent_k is None:
+            effective_consistent_k = int(consistent_k)
         _apply_normals_to_current(
             source_current=source_current,
             normals=normal_vectors,
@@ -162,6 +254,10 @@ def _render_normal_module(source_current: o3d.geometry.PointCloud) -> None:
             radius=float(effective_radius),
             min_neighbors=int(effective_min_neighbors),
             max_neighbors=int(effective_max_neighbors),
+            orientation_method=str(effective_orientation_method),
+            orientation_reference=effective_orientation_reference,
+            camera_location=effective_camera_location,
+            consistent_k=int(effective_consistent_k),
         )
 
 

@@ -50,6 +50,10 @@ def init_state() -> None:
         "normal_last_radius": None,
         "normal_last_min_neighbors": None,
         "normal_last_max_neighbors": None,
+        "normal_last_orientation_method": None,
+        "normal_last_orientation_reference": None,
+        "normal_last_camera_location": None,
+        "normal_last_consistent_k": None,
         "curvature_last_radius": None,
         "curvature_last_min_neighbors": None,
         "curvature_last_max_neighbors": None,
@@ -132,6 +136,10 @@ def clear_analysis_state() -> None:
     st.session_state.normal_last_radius = None
     st.session_state.normal_last_min_neighbors = None
     st.session_state.normal_last_max_neighbors = None
+    st.session_state.normal_last_orientation_method = None
+    st.session_state.normal_last_orientation_reference = None
+    st.session_state.normal_last_camera_location = None
+    st.session_state.normal_last_consistent_k = None
     st.session_state.curvature_last_radius = None
     st.session_state.curvature_last_min_neighbors = None
     st.session_state.curvature_last_max_neighbors = None

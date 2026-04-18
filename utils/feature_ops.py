@@ -2,18 +2,26 @@
 
 提供功能：
 - 法线估计：基于局部邻域 PCA（协方差矩阵特征值分解），提取最小特征值
-  对应特征向量作为点法线
+  对应特征向量作为点法线，并支持多种法线定向方式
 - 表面曲率估计：复用同一组 PCA 特征值，计算每个点的曲率值并生成
   Jet 色图着色点云
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Literal
 
 import numpy as np
 import open3d as o3d
 
 from .io_utils import clone_point_cloud
+
+NormalOrientationMethod = Literal[
+    "point_cloud_center",
+    "align_direction",
+    "camera_location",
+    "consistent_tangent_plane",
+]
 
 
 @dataclass(slots=True)
@@ -72,6 +80,24 @@ def _orient_normal(
     if np.linalg.norm(direction) > 1e-12 and float(np.dot(normal, direction)) < 0.0:
         return -normal
     return normal
+
+
+def _coerce_vector3(
+    value: np.ndarray | list[float] | tuple[float, float, float] | None,
+    *,
+    name: str,
+    default: tuple[float, float, float],
+    allow_zero: bool,
+) -> np.ndarray:
+    raw = default if value is None else value
+    vector = np.asarray(raw, dtype=np.float64)
+    if vector.shape != (3,):
+        raise ValueError(f"{name} must be a 3D vector")
+    if not np.all(np.isfinite(vector)):
+        raise ValueError(f"{name} must contain only finite values")
+    if not allow_zero and float(np.linalg.norm(vector)) <= 0.0:
+        raise ValueError(f"{name} must not be the zero vector")
+    return vector
 
 
 def _compute_local_pca_features(
@@ -136,17 +162,102 @@ def _compute_local_pca_features(
     return normals, curvature, valid_mask, float(np.mean(valid_mask))
 
 
+def _orient_normals(
+    point_cloud: o3d.geometry.PointCloud,
+    normals: np.ndarray,
+    valid_mask: np.ndarray,
+    *,
+    orientation_method: NormalOrientationMethod,
+    orientation_reference: np.ndarray | list[float] | tuple[float, float, float] | None,
+        camera_location: np.ndarray | list[float] | tuple[float, float, float] | None,
+        consistent_k: int,
+) -> np.ndarray:
+    if orientation_method == "point_cloud_center":
+        return normals
+
+    valid_indices = np.flatnonzero(valid_mask).astype(np.int32)
+    if valid_indices.size == 0:
+        raise ValueError("No valid normals available for orientation.")
+
+    oriented_normals = normals.copy()
+    valid_cloud = point_cloud.select_by_index(valid_indices.tolist())
+    valid_cloud.normals = o3d.utility.Vector3dVector(normals[valid_mask].astype(np.float64))
+
+    if orientation_method == "align_direction":
+        direction = _coerce_vector3(
+            orientation_reference,
+            name="orientation_reference",
+            default=(0.0, 0.0, 1.0),
+            allow_zero=False,
+        )
+        valid_cloud.orient_normals_to_align_with_direction(direction)
+    elif orientation_method == "camera_location":
+        camera = _coerce_vector3(
+            camera_location,
+            name="camera_location",
+            default=(0.0, 0.0, 0.0),
+            allow_zero=True,
+        )
+        valid_cloud.orient_normals_towards_camera_location(camera)
+    elif orientation_method == "consistent_tangent_plane":
+        if consistent_k < 1:
+            raise ValueError("consistent_k must be >= 1")
+        if consistent_k >= valid_indices.size:
+            raise ValueError("consistent_k must be smaller than the number of valid normal points")
+        try:
+            valid_cloud.orient_normals_consistent_tangent_plane(int(consistent_k))
+        except RuntimeError as exc:
+            # Open3D may fail on exactly coplanar/cospherical inputs due to QHull
+            # degeneracy. Retry on a lightly jittered copy while keeping the
+            # original normals and points untouched in the returned cloud.
+            retry_cloud = clone_point_cloud(valid_cloud)
+            retry_points = np.asarray(retry_cloud.points, dtype=np.float64).copy()
+            extent = np.ptp(retry_points, axis=0)
+            jitter_scale = max(float(np.linalg.norm(extent)) * 1e-8, 1e-9)
+            rng = np.random.default_rng(0)
+            retry_points += rng.normal(scale=jitter_scale, size=retry_points.shape)
+            retry_cloud.points = o3d.utility.Vector3dVector(retry_points)
+            retry_cloud.normals = o3d.utility.Vector3dVector(
+                np.asarray(valid_cloud.normals, dtype=np.float64)
+            )
+            try:
+                retry_cloud.orient_normals_consistent_tangent_plane(int(consistent_k))
+            except RuntimeError as retry_exc:
+                raise ValueError(
+                    "consistent tangent plane orientation failed on this point cloud"
+                ) from retry_exc
+            valid_cloud.normals = retry_cloud.normals
+    else:
+        raise ValueError(f"Unsupported orientation method: {orientation_method}")
+
+    oriented_normals[valid_mask] = np.asarray(valid_cloud.normals, dtype=np.float64)
+    return oriented_normals
+
+
 def run_normal_estimation(
     point_cloud: o3d.geometry.PointCloud,
     radius: float,
     min_neighbors: int = 6,
     max_neighbors: int | None = 30,
+    orientation_method: NormalOrientationMethod = "point_cloud_center",
+    orientation_reference: np.ndarray | list[float] | tuple[float, float, float] | None = None,
+    camera_location: np.ndarray | list[float] | tuple[float, float, float] | None = None,
+    consistent_k: int = 10,
 ) -> NormalEstimationResult:
-    normals, _, _, valid_ratio = _compute_local_pca_features(
+    normals, _, valid_mask, valid_ratio = _compute_local_pca_features(
         point_cloud=point_cloud,
         radius=radius,
         min_neighbors=min_neighbors,
         max_neighbors=max_neighbors,
+    )
+    normals = _orient_normals(
+        point_cloud=point_cloud,
+        normals=normals,
+        valid_mask=valid_mask,
+        orientation_method=orientation_method,
+        orientation_reference=orientation_reference,
+        camera_location=camera_location,
+        consistent_k=consistent_k,
     )
 
     normal_cloud = clone_point_cloud(point_cloud)

@@ -183,13 +183,29 @@ def _emit_source_step(step: dict[str, Any]) -> list[str]:
         )
         lines.append("    current = _sphere_result.inlier_cloud")
     elif op == "run_normal_estimation":
-        lines.append(
-            "    _normal_result = run_normal_estimation("
-            "current, "
-            f"radius={_literal(params.get('radius'))}, "
-            f"min_neighbors={_literal(params.get('min_neighbors'))}, "
-            f"max_neighbors={_literal(params.get('max_neighbors'))})"
-        )
+        normal_lines = [
+            "    _normal_result = run_normal_estimation(",
+            "        current,",
+            f"        radius={_literal(params.get('radius'))},",
+            f"        min_neighbors={_literal(params.get('min_neighbors'))},",
+            f"        max_neighbors={_literal(params.get('max_neighbors'))},",
+            f"        orientation_method={_literal(params.get('orientation_method', 'point_cloud_center'))},",
+        ]
+        orientation_method = params.get("orientation_method", "point_cloud_center")
+        if orientation_method == "align_direction":
+            normal_lines.append(
+                f"        orientation_reference={_literal(params.get('orientation_reference', [0.0, 0.0, 1.0]))},"
+            )
+        elif orientation_method == "camera_location":
+            normal_lines.append(
+                f"        camera_location={_literal(params.get('camera_location', [0.0, 0.0, 0.0]))},"
+            )
+        elif orientation_method == "consistent_tangent_plane":
+            normal_lines.append(
+                f"        consistent_k={_literal(params.get('consistent_k', 10))},"
+            )
+        normal_lines.append("    )")
+        lines.extend(normal_lines)
         lines.append("    current = _normal_result.normal_cloud")
     elif op == "segment_by_curvature_range":
         lines.append(
