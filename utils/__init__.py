@@ -3,7 +3,9 @@
 from .io_utils import (
     SUPPORTED_EXTENSIONS,
     clone_point_cloud,
+    clone_triangle_mesh,
     load_point_cloud_from_upload,
+    load_triangle_mesh_from_upload,
     point_cloud_to_bytes,
 )
 from .filter_ops import (
@@ -54,6 +56,7 @@ from .fitting_ops import (
 from .viz_utils import (
     build_bounding_box_figure,
     build_convex_hull_figure,
+    build_mesh_keypoints_figure,
     build_normal_figure,
     build_plane_fit_figure,
     build_point_cloud_figure,
@@ -85,13 +88,16 @@ __all__ = [
     "apply_voxel_downsample",
     "build_convex_hull_figure",
     "build_bounding_box_figure",
+    "build_mesh_keypoints_figure",
     "build_normal_figure",
     "build_plane_fit_figure",
     "build_point_cloud_figure",
     "build_registration_figure",
     "build_sphere_fit_figure",
     "clone_point_cloud",
+    "clone_triangle_mesh",
     "load_point_cloud_from_upload",
+    "load_triangle_mesh_from_upload",
     "point_cloud_to_bytes",
     "run_dbscan_clustering",
     "run_bounding_boxes",

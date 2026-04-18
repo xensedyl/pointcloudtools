@@ -14,6 +14,7 @@ import numpy as np
 import open3d as o3d
 
 SUPPORTED_EXTENSIONS = {".ply", ".pcd", ".xyz", ".xyzn", ".xyzrgb", ".pts", ".txt"}
+MESH_EXTENSIONS = {".ply", ".obj", ".stl", ".off", ".gltf", ".glb"}
 
 
 def _validate_file_extension(filename: str) -> None:
@@ -26,6 +27,11 @@ def _validate_file_extension(filename: str) -> None:
 def clone_point_cloud(point_cloud: o3d.geometry.PointCloud) -> o3d.geometry.PointCloud:
     """Return a deep copy of a point cloud."""
     return o3d.geometry.PointCloud(point_cloud)
+
+
+def clone_triangle_mesh(mesh: o3d.geometry.TriangleMesh) -> o3d.geometry.TriangleMesh:
+    """Return a deep copy of a triangle mesh."""
+    return o3d.geometry.TriangleMesh(mesh)
 
 
 def _load_txt_point_cloud(file_bytes: bytes) -> o3d.geometry.PointCloud:
@@ -103,6 +109,29 @@ def load_point_cloud_from_upload(file_bytes: bytes, filename: str) -> o3d.geomet
         raise ValueError("Loaded point cloud is empty. Please check your input file.")
 
     return point_cloud
+
+
+def load_triangle_mesh_from_upload(
+    file_bytes: bytes,
+    filename: str,
+) -> o3d.geometry.TriangleMesh | None:
+    """Load uploaded mesh bytes into Open3D triangle mesh when triangles exist."""
+    suffix = Path(filename).suffix.lower()
+    if suffix not in MESH_EXTENSIONS:
+        return None
+
+    with TemporaryDirectory() as temp_dir:
+        temp_path = Path(temp_dir) / f"upload{suffix}"
+        temp_path.write_bytes(file_bytes)
+        mesh = o3d.io.read_triangle_mesh(str(temp_path))
+
+    if mesh.is_empty():
+        return None
+    if len(mesh.vertices) == 0 or len(mesh.triangles) == 0:
+        return None
+    if not mesh.has_vertex_normals():
+        mesh.compute_vertex_normals()
+    return mesh
 
 
 def point_cloud_to_bytes(

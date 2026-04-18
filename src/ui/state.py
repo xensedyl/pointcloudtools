@@ -7,7 +7,12 @@ import numpy as np
 import open3d as o3d
 import streamlit as st
 
-from utils import clone_point_cloud, load_point_cloud_from_upload
+from utils import (
+    clone_point_cloud,
+    clone_triangle_mesh,
+    load_point_cloud_from_upload,
+    load_triangle_mesh_from_upload,
+)
 
 
 def point_count(point_cloud: o3d.geometry.PointCloud | None) -> int:
@@ -22,6 +27,7 @@ def init_state() -> None:
         "target_name": None,
         "source_original": None,
         "source_current": None,
+        "source_mesh_original": None,
         "source_clustered": None,
         "source_cluster_labels": None,
         "source_cropped": None,
@@ -63,6 +69,7 @@ def init_state() -> None:
         "convex_hull_surface_area": None,
         "convex_hull_volume": None,
         "target_cloud": None,
+        "target_mesh": None,
         "coarse_registration_result": None,
         "registration_result": None,
         "registered_source": None,
@@ -218,6 +225,10 @@ def load_source(uploaded_file: Any | None) -> None:
     # Keep one original instance and one working copy to reduce load-time copying.
     st.session_state.source_original = point_cloud
     st.session_state.source_current = clone_point_cloud(point_cloud)
+    source_mesh = load_triangle_mesh_from_upload(uploaded_file.getvalue(), uploaded_file.name)
+    st.session_state.source_mesh_original = (
+        clone_triangle_mesh(source_mesh) if source_mesh is not None else None
+    )
     clear_analysis_state()
     clear_registration_state()
     clear_workflow_steps()
@@ -237,6 +248,8 @@ def load_target(uploaded_file: Any | None) -> None:
 
     st.session_state.target_name = uploaded_file.name
     st.session_state.target_cloud = point_cloud
+    target_mesh = load_triangle_mesh_from_upload(uploaded_file.getvalue(), uploaded_file.name)
+    st.session_state.target_mesh = clone_triangle_mesh(target_mesh) if target_mesh is not None else None
     clear_registration_state()
     st.sidebar.success(f"已加载目标点云: {uploaded_file.name}")
 

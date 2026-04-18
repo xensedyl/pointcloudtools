@@ -8,6 +8,7 @@ import streamlit as st
 from utils import (
     build_bounding_box_figure,
     build_convex_hull_figure,
+    build_mesh_keypoints_figure,
     build_normal_figure,
     build_point_cloud_figure,
     clone_point_cloud,
@@ -671,6 +672,15 @@ def _render_bounding_box_module(source_current: o3d.geometry.PointCloud) -> None
 def _render_iss_module(source_current: o3d.geometry.PointCloud) -> None:
     st.markdown("### ISS 关键点")
     st.caption("使用 ISS 算法提取点云关键点，并高亮显示关键点位置。")
+    st.info(
+        "ISS 的全称是 Intrinsic Shape Signatures，是一种基于局部几何结构的三维关键点提取方法。\n\n"
+        "它会在每个点的邻域内计算协方差矩阵和特征值，用特征值比例判断该点附近是否存在明显的几何变化，"
+        "再通过非极大值抑制保留更稳定、重复性更好的关键点。\n\n"
+        "适用场景：\n"
+        "- 适合提取角点、边缘附近、局部形状变化明显的位置\n"
+        "- 常用于点云配准、点云匹配、特征描述子计算前的关键点筛选\n"
+        "- 如果点云较平坦、噪声较大，或者参数设置过严，提取到的关键点会较少，甚至为 0"
+    )
 
     salient_radius = st.number_input(
         "显著半径",
@@ -748,6 +758,22 @@ def _render_iss_module(source_current: o3d.geometry.PointCloud) -> None:
 
     if keypoint_cloud is None or highlighted_cloud is None or keypoint_indices is None:
         return
+
+    source_mesh = st.session_state.get("source_mesh_original")
+    if source_mesh is not None:
+        mesh_vertices = np.asarray(source_mesh.vertices, dtype=np.float64)
+        current_points = np.asarray(source_current.points, dtype=np.float64)
+        mesh_matches_current = (
+            mesh_vertices.shape == current_points.shape
+            and np.allclose(mesh_vertices, current_points, atol=1e-9)
+        )
+        if mesh_matches_current:
+            st.plotly_chart(
+                build_mesh_keypoints_figure(source_mesh, keypoint_cloud, "ISS 关键点 + Mesh"),
+                use_container_width=True,
+            )
+        else:
+            st.caption("当前点云已被处理，不再与原始 mesh 顶点一一对应，因此不显示 mesh 关键点视图。")
 
     st.plotly_chart(
         build_point_cloud_figure(highlighted_cloud, "ISS 关键点高亮结果"),

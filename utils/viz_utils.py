@@ -389,6 +389,103 @@ def build_bounding_box_figure(
     return fig
 
 
+def _auto_keypoint_sphere_radius(
+    points: np.ndarray,
+) -> float:
+    if points.shape[0] == 0:
+        return 1.0
+    extent = np.ptp(points, axis=0)
+    diagonal = float(np.linalg.norm(extent))
+    return max(diagonal * 0.008, 1e-6)
+
+
+def build_mesh_keypoints_figure(
+    mesh: o3d.geometry.TriangleMesh,
+    keypoint_cloud: o3d.geometry.PointCloud,
+    title: str,
+    sphere_radius: float | None = None,
+) -> go.Figure:
+    mesh_vertices = np.asarray(mesh.vertices, dtype=np.float64)
+    mesh_triangles = np.asarray(mesh.triangles, dtype=np.int32)
+    if mesh_vertices.shape[0] == 0 or mesh_triangles.shape[0] == 0:
+        raise ValueError("Mesh is empty.")
+
+    fig = go.Figure()
+
+    fig.add_trace(
+        go.Mesh3d(
+            x=mesh_vertices[:, 0],
+            y=mesh_vertices[:, 1],
+            z=mesh_vertices[:, 2],
+            i=mesh_triangles[:, 0],
+            j=mesh_triangles[:, 1],
+            k=mesh_triangles[:, 2],
+            color="rgb(150,150,150)",
+            opacity=0.55,
+            flatshading=False,
+            name="Mesh",
+        )
+    )
+
+    keypoints = np.asarray(keypoint_cloud.points, dtype=np.float64)
+    scene_points = mesh_vertices
+    if keypoints.shape[0] > 0:
+        radius = _auto_keypoint_sphere_radius(mesh_vertices) if sphere_radius is None else float(sphere_radius)
+        sphere = o3d.geometry.TriangleMesh.create_sphere(radius=radius, resolution=8)
+        sphere.compute_vertex_normals()
+
+        xs: list[float] = []
+        ys: list[float] = []
+        zs: list[float] = []
+        is_: list[int] = []
+        js: list[int] = []
+        ks: list[int] = []
+        vertex_offset = 0
+        sphere_vertices = np.asarray(sphere.vertices, dtype=np.float64)
+        sphere_triangles = np.asarray(sphere.triangles, dtype=np.int32)
+
+        for keypoint in keypoints:
+            translated = sphere_vertices + keypoint
+            xs.extend(translated[:, 0].tolist())
+            ys.extend(translated[:, 1].tolist())
+            zs.extend(translated[:, 2].tolist())
+            is_.extend((sphere_triangles[:, 0] + vertex_offset).tolist())
+            js.extend((sphere_triangles[:, 1] + vertex_offset).tolist())
+            ks.extend((sphere_triangles[:, 2] + vertex_offset).tolist())
+            vertex_offset += sphere_vertices.shape[0]
+
+        fig.add_trace(
+            go.Mesh3d(
+                x=xs,
+                y=ys,
+                z=zs,
+                i=is_,
+                j=js,
+                k=ks,
+                color="rgb(220,40,40)",
+                opacity=0.95,
+                flatshading=False,
+                name="ISS Keypoints",
+            )
+        )
+        scene_points = np.vstack([mesh_vertices, keypoints])
+
+    fig.update_layout(
+        title=title,
+        template="plotly_white",
+        scene=_build_scene(scene_points),
+        margin={"l": 0, "r": 0, "t": 45, "b": 0},
+        legend={
+            "orientation": "h",
+            "yanchor": "bottom",
+            "y": 1.02,
+            "xanchor": "right",
+            "x": 1,
+        },
+    )
+    return fig
+
+
 def build_registration_figure(
     source: o3d.geometry.PointCloud,
     target: o3d.geometry.PointCloud,
