@@ -41,6 +41,15 @@ def init_state() -> None:
         "curvature_segmented_cloud": None,
         "curvature_selected_cloud": None,
         "curvature_selected_ratio": None,
+        "convex_hull_line_set": None,
+        "convex_hull_vertex_cloud": None,
+        "convex_hull_removed_cloud": None,
+        "convex_hull_interior_cloud": None,
+        "convex_hull_highlight_cloud": None,
+        "convex_hull_vertex_indices": None,
+        "convex_hull_interior_indices": None,
+        "convex_hull_vertex_ratio": None,
+        "convex_hull_interior_ratio": None,
         "target_cloud": None,
         "coarse_registration_result": None,
         "registration_result": None,
@@ -133,6 +142,15 @@ def clear_analysis_state() -> None:
     st.session_state.curvature_segmented_cloud = None
     st.session_state.curvature_selected_cloud = None
     st.session_state.curvature_selected_ratio = None
+    st.session_state.convex_hull_line_set = None
+    st.session_state.convex_hull_vertex_cloud = None
+    st.session_state.convex_hull_removed_cloud = None
+    st.session_state.convex_hull_interior_cloud = None
+    st.session_state.convex_hull_highlight_cloud = None
+    st.session_state.convex_hull_vertex_indices = None
+    st.session_state.convex_hull_interior_indices = None
+    st.session_state.convex_hull_vertex_ratio = None
+    st.session_state.convex_hull_interior_ratio = None
     st.session_state.normal_last_radius = None
     st.session_state.normal_last_min_neighbors = None
     st.session_state.normal_last_max_neighbors = None

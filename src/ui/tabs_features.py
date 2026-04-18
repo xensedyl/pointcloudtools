@@ -6,9 +6,11 @@ import open3d as o3d
 import streamlit as st
 
 from utils import (
+    build_convex_hull_figure,
     build_normal_figure,
     build_point_cloud_figure,
     clone_point_cloud,
+    run_convex_hull,
     run_normal_estimation,
     run_surface_curvature,
     segment_by_curvature_range,
@@ -439,6 +441,131 @@ def _render_curvature_module(source_current: o3d.geometry.PointCloud) -> None:
         st.caption(f"当前分割选中比例: {selected_ratio * 100:.2f}%")
 
 
+def _render_convex_hull_module(source_current: o3d.geometry.PointCloud) -> None:
+    st.markdown("### 凸包")
+    st.caption("先计算并查看凸包结果，再选择如何更新当前点云。")
+
+    if st.button("计算凸包", use_container_width=True):
+        try:
+            result = run_convex_hull(source_current)
+        except ValueError as exc:
+            st.error(f"凸包计算失败: {exc}")
+        else:
+            st.session_state.convex_hull_line_set = result.hull_line_set
+            st.session_state.convex_hull_vertex_cloud = result.hull_vertex_cloud
+            st.session_state.convex_hull_removed_cloud = result.hull_removed_cloud
+            st.session_state.convex_hull_interior_cloud = result.hull_interior_cloud
+            st.session_state.convex_hull_highlight_cloud = result.hull_highlight_cloud
+            st.session_state.convex_hull_vertex_indices = result.hull_vertex_indices
+            st.session_state.convex_hull_interior_indices = result.hull_interior_indices
+            st.session_state.convex_hull_vertex_ratio = result.hull_vertex_ratio
+            st.session_state.convex_hull_interior_ratio = result.hull_interior_ratio
+            st.success(
+                f"凸包计算完成: 顶点数={len(result.hull_vertex_indices):,} "
+                f"| 顶点占比={result.hull_vertex_ratio * 100:.2f}% "
+                f"| 内部点数={len(result.hull_interior_indices):,}"
+            )
+
+    hull_line_set = st.session_state.convex_hull_line_set
+    hull_vertex_cloud = st.session_state.convex_hull_vertex_cloud
+    hull_removed_cloud = st.session_state.convex_hull_removed_cloud
+    hull_interior_cloud = st.session_state.convex_hull_interior_cloud
+    hull_highlight_cloud = st.session_state.convex_hull_highlight_cloud
+    hull_vertex_indices = st.session_state.convex_hull_vertex_indices
+    hull_interior_indices = st.session_state.convex_hull_interior_indices
+    hull_vertex_ratio = st.session_state.convex_hull_vertex_ratio
+    hull_interior_ratio = st.session_state.convex_hull_interior_ratio
+
+    if (
+        hull_line_set is None
+        or hull_vertex_cloud is None
+        or hull_removed_cloud is None
+        or hull_interior_cloud is None
+        or hull_highlight_cloud is None
+        or hull_vertex_indices is None
+        or hull_interior_indices is None
+    ):
+        return
+
+    st.plotly_chart(
+        build_convex_hull_figure(source_current, hull_line_set, "凸包线框"),
+        use_container_width=True,
+    )
+    st.plotly_chart(
+        build_point_cloud_figure(hull_highlight_cloud, "原始点云 + 红色凸包顶点"),
+        use_container_width=True,
+    )
+
+    c1, c2, c3, c4 = st.columns(4)
+    c1.metric("凸包顶点数", f"{len(hull_vertex_indices):,}")
+    c2.metric("凸包顶点占比", f"{(hull_vertex_ratio or 0.0) * 100:.2f}%")
+    c3.metric("去除凸包顶点后点数", f"{len(hull_removed_cloud.points):,}")
+    c4.metric("内部点数", f"{len(hull_interior_indices):,}")
+    st.caption(f"内部点占比: {(hull_interior_ratio or 0.0) * 100:.2f}%")
+
+    st.dataframe(
+        np.asarray(hull_vertex_cloud.points)[:20, :],
+        use_container_width=True,
+        hide_index=True,
+    )
+
+    if len(hull_interior_cloud.points) > 0:
+        st.plotly_chart(
+            build_point_cloud_figure(hull_interior_cloud, "仅保留凸包内部点"),
+            use_container_width=True,
+        )
+
+    st.markdown("#### 更新当前点云")
+    apply_mode = st.radio(
+        "选择应用结果",
+        options=[
+            "凸包顶点",
+            "去除凸包顶点后的点云",
+            "仅保留内部点",
+        ],
+        key="convex_hull_apply_mode",
+        horizontal=True,
+    )
+
+    if st.button("应用所选结果到当前点云", use_container_width=True):
+        if apply_mode == "凸包顶点":
+            st.session_state.source_current = clone_point_cloud(hull_vertex_cloud)
+            clear_analysis_state()
+            clear_registration_state()
+            record_workflow_step(
+                category="source",
+                op="run_convex_hull_vertices",
+                title="凸包顶点提取",
+                params={},
+            )
+            st.success("已将凸包顶点应用到当前点云。")
+        elif apply_mode == "去除凸包顶点后的点云":
+            st.session_state.source_current = clone_point_cloud(hull_removed_cloud)
+            clear_analysis_state()
+            clear_registration_state()
+            record_workflow_step(
+                category="source",
+                op="remove_convex_hull_vertices",
+                title="去除凸包顶点",
+                params={},
+            )
+            st.success("已将去除凸包顶点后的点云应用到当前点云。")
+        else:
+            if len(hull_interior_cloud.points) == 0:
+                st.warning("当前点云没有可保留的内部点。")
+            else:
+                st.session_state.source_current = clone_point_cloud(hull_interior_cloud)
+                clear_analysis_state()
+                clear_registration_state()
+                record_workflow_step(
+                    category="source",
+                    op="keep_convex_hull_interior_points",
+                    title="仅保留凸包内部点",
+                    params={},
+                )
+                st.success("已将凸包内部点应用到当前点云。")
+
+
 def render_feature_tab() -> None:
     st.subheader("点云特征")
 
@@ -447,13 +574,16 @@ def render_feature_tab() -> None:
         st.info("请先加载源点云。")
         return
 
-    normal_tab, curvature_tab = st.tabs(["法线", "曲率"])
+    normal_tab, curvature_tab, hull_tab = st.tabs(["法线", "曲率", "凸包"])
 
     with normal_tab:
         _render_normal_module(source_current)
 
     with curvature_tab:
         _render_curvature_module(source_current)
+
+    with hull_tab:
+        _render_convex_hull_module(source_current)
 
 
 def render_curvature_tab() -> None:

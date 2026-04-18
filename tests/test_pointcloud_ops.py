@@ -4,7 +4,7 @@ import numpy as np
 import open3d as o3d
 
 from utils.filter_ops import apply_pass_through_filter, apply_voxel_downsample
-from utils.feature_ops import run_normal_estimation, run_surface_curvature
+from utils.feature_ops import run_convex_hull, run_normal_estimation, run_surface_curvature
 from utils.segmentation_ops import (
     run_dbscan_clustering,
     run_euclidean_clustering,
@@ -215,6 +215,36 @@ def test_normal_estimation_consistent_tangent_plane_keeps_consistent_sign() -> N
     assert valid_normals.shape[0] > 0
     reference = valid_normals[0]
     assert np.all(valid_normals @ reference >= -1e-8)
+
+
+def test_convex_hull_returns_vertex_subset_and_lines() -> None:
+    cube_points = np.array(
+        [
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [1.0, 1.0, 0.0],
+            [0.0, 0.0, 1.0],
+            [1.0, 0.0, 1.0],
+            [0.0, 1.0, 1.0],
+            [1.0, 1.0, 1.0],
+            [0.5, 0.5, 0.5],
+        ],
+        dtype=float,
+    )
+    cloud = _build_point_cloud(cube_points)
+
+    result = run_convex_hull(cloud)
+
+    assert len(result.hull_vertex_cloud.points) == 8
+    assert len(result.hull_removed_cloud.points) == 1
+    assert len(result.hull_interior_cloud.points) == 1
+    assert result.hull_vertex_indices.shape[0] == 8
+    assert result.hull_interior_indices.shape[0] == 1
+    assert result.hull_line_set.has_lines()
+    assert result.hull_highlight_cloud.has_colors()
+    assert 0.0 < result.hull_vertex_ratio < 1.0
+    assert 0.0 < result.hull_interior_ratio < 1.0
 
 
 def test_segment_by_curvature_range_returns_subset() -> None:

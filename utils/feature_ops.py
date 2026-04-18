@@ -38,6 +38,20 @@ class CurvatureResult:
     valid_ratio: float
 
 
+@dataclass(slots=True)
+class ConvexHullResult:
+    hull_mesh: o3d.geometry.TriangleMesh
+    hull_line_set: o3d.geometry.LineSet
+    hull_vertex_cloud: o3d.geometry.PointCloud
+    hull_removed_cloud: o3d.geometry.PointCloud
+    hull_interior_cloud: o3d.geometry.PointCloud
+    hull_highlight_cloud: o3d.geometry.PointCloud
+    hull_vertex_indices: np.ndarray
+    hull_interior_indices: np.ndarray
+    hull_vertex_ratio: float
+    hull_interior_ratio: float
+
+
 def _jet_colormap(normalized: np.ndarray) -> np.ndarray:
     r = np.clip(1.5 - np.abs(4.0 * normalized - 3.0), 0.0, 1.0)
     g = np.clip(1.5 - np.abs(4.0 * normalized - 2.0), 0.0, 1.0)
@@ -304,4 +318,60 @@ def run_surface_curvature(
         curvature=curvature,
         colored_cloud=curvature_cloud,
         valid_ratio=valid_ratio,
+    )
+
+
+def run_convex_hull(
+    point_cloud: o3d.geometry.PointCloud,
+) -> ConvexHullResult:
+    if point_cloud.is_empty():
+        raise ValueError("Point cloud is empty.")
+
+    try:
+        hull_mesh, hull_vertex_indices = point_cloud.compute_convex_hull()
+    except RuntimeError as exc:
+        raise ValueError("Convex hull computation failed for this point cloud.") from exc
+
+    indices = np.asarray(hull_vertex_indices, dtype=np.int32)
+    if indices.size == 0:
+        raise ValueError("Convex hull contains no vertices.")
+
+    hull_vertex_cloud = point_cloud.select_by_index(indices.tolist())
+    hull_removed_cloud = point_cloud.select_by_index(indices.tolist(), invert=True)
+    hull_line_set = o3d.geometry.LineSet.create_from_triangle_mesh(hull_mesh)
+    hull_line_set.paint_uniform_color((1.0, 0.0, 0.0))
+
+    points = np.asarray(point_cloud.points, dtype=np.float64)
+    interior_indices = np.empty((0,), dtype=np.int32)
+    hull_interior_cloud = o3d.geometry.PointCloud()
+    if points.shape[0] > 0:
+        scene = o3d.t.geometry.RaycastingScene()
+        hull_tmesh = o3d.t.geometry.TriangleMesh.from_legacy(hull_mesh)
+        scene.add_triangles(hull_tmesh)
+        query_points = o3d.core.Tensor(points.astype(np.float32))
+        occupancy = scene.compute_occupancy(query_points, nsamples=3).numpy().astype(np.int32)
+        boundary_mask = np.zeros(points.shape[0], dtype=bool)
+        boundary_mask[indices] = True
+        interior_mask = (occupancy == 1) & (~boundary_mask)
+        interior_indices = np.flatnonzero(interior_mask).astype(np.int32)
+        if interior_indices.size > 0:
+            hull_interior_cloud = point_cloud.select_by_index(interior_indices.tolist())
+
+    num_points = len(point_cloud.points)
+    colors = np.tile(np.array([0.7, 0.7, 0.7]), (num_points, 1))
+    colors[indices] = np.array([1.0, 0.0, 0.0])
+    hull_highlight_cloud = clone_point_cloud(point_cloud)
+    hull_highlight_cloud.colors = o3d.utility.Vector3dVector(colors.astype(np.float64))
+
+    return ConvexHullResult(
+        hull_mesh=hull_mesh,
+        hull_line_set=hull_line_set,
+        hull_vertex_cloud=hull_vertex_cloud,
+        hull_removed_cloud=hull_removed_cloud,
+        hull_interior_cloud=hull_interior_cloud,
+        hull_highlight_cloud=hull_highlight_cloud,
+        hull_vertex_indices=indices,
+        hull_interior_indices=interior_indices,
+        hull_vertex_ratio=float(indices.size / max(1, len(point_cloud.points))),
+        hull_interior_ratio=float(interior_indices.size / max(1, len(point_cloud.points))),
     )

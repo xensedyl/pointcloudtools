@@ -243,6 +243,79 @@ def build_normal_figure(
     return fig
 
 
+def build_convex_hull_figure(
+    source_cloud: o3d.geometry.PointCloud,
+    hull_line_set: o3d.geometry.LineSet,
+    title: str,
+    max_points: int | None = DEFAULT_MAX_POINTS,
+) -> go.Figure:
+    source_points, _ = _extract_points_and_colors(
+        point_cloud=source_cloud,
+        max_points=max_points,
+        fallback_color=(0.72, 0.72, 0.72),
+    )
+
+    fig = go.Figure()
+    if source_points.shape[0] > 0:
+        fig.add_trace(
+            go.Scatter3d(
+                x=source_points[:, 0],
+                y=source_points[:, 1],
+                z=source_points[:, 2],
+                mode="markers",
+                marker={"size": DEFAULT_MARKER_SIZE, "opacity": 0.35, "color": "rgb(170,170,170)"},
+                name="Point Cloud",
+            )
+        )
+
+    line_points = np.asarray(hull_line_set.points, dtype=np.float64)
+    line_indices = np.asarray(hull_line_set.lines, dtype=np.int32)
+    line_colors = np.asarray(hull_line_set.colors, dtype=np.float64) if hull_line_set.has_colors() else None
+
+    x_lines: list[float | None] = []
+    y_lines: list[float | None] = []
+    z_lines: list[float | None] = []
+    color = "rgb(220,60,60)"
+    if line_colors is not None and line_colors.shape[0] > 0:
+        rgb = np.clip(line_colors[0] * 255, 0, 255).astype(np.uint8)
+        color = f"rgb({rgb[0]},{rgb[1]},{rgb[2]})"
+
+    for start_idx, end_idx in line_indices:
+        start = line_points[int(start_idx)]
+        end = line_points[int(end_idx)]
+        x_lines.extend([float(start[0]), float(end[0]), None])
+        y_lines.extend([float(start[1]), float(end[1]), None])
+        z_lines.extend([float(start[2]), float(end[2]), None])
+
+    if x_lines:
+        fig.add_trace(
+            go.Scatter3d(
+                x=x_lines,
+                y=y_lines,
+                z=z_lines,
+                mode="lines",
+                line={"width": 4, "color": color},
+                name="Convex Hull",
+            )
+        )
+
+    scene_points = np.vstack([source_points, line_points]) if line_points.size else source_points
+    fig.update_layout(
+        title=title,
+        template="plotly_white",
+        scene=_build_scene(scene_points),
+        margin={"l": 0, "r": 0, "t": 45, "b": 0},
+        legend={
+            "orientation": "h",
+            "yanchor": "bottom",
+            "y": 1.02,
+            "xanchor": "right",
+            "x": 1,
+        },
+    )
+    return fig
+
+
 def build_registration_figure(
     source: o3d.geometry.PointCloud,
     target: o3d.geometry.PointCloud,
