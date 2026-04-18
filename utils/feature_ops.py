@@ -89,6 +89,17 @@ class ISSKeypointResult:
     gamma_32: float
 
 
+@dataclass(slots=True)
+class NormalAngleKeypointResult:
+    keypoint_cloud: o3d.geometry.PointCloud
+    highlighted_cloud: o3d.geometry.PointCloud
+    keypoint_indices: np.ndarray
+    mean_angles_deg: np.ndarray
+    keypoint_ratio: float
+    knn_num: int
+    angle_threshold_deg: float
+
+
 _BOX_EDGE_INDICES = np.asarray(
     [
         [0, 1],
@@ -150,6 +161,15 @@ def _orient_normal(
     if np.linalg.norm(direction) > 1e-12 and float(np.dot(normal, direction)) < 0.0:
         return -normal
     return normal
+
+
+def _angle_between_vectors_deg(a: np.ndarray, b: np.ndarray) -> float:
+    denom = float(np.linalg.norm(a) * np.linalg.norm(b))
+    if denom <= 0.0:
+        return 0.0
+    cos_a = float(np.inner(a, b) / denom)
+    cos_a = float(np.clip(cos_a, -1.0, 1.0))
+    return float(np.degrees(np.arccos(cos_a)))
 
 
 def _coerce_vector3(
@@ -486,6 +506,67 @@ def run_iss_keypoints(
         non_max_radius=float(non_max_radius),
         gamma_21=float(gamma_21),
         gamma_32=float(gamma_32),
+    )
+
+
+def run_normal_angle_keypoints(
+    point_cloud: o3d.geometry.PointCloud,
+    *,
+    knn_num: int = 10,
+    angle_threshold_deg: float = 16.0,
+) -> NormalAngleKeypointResult:
+    if point_cloud.is_empty():
+        raise ValueError("Point cloud is empty.")
+    if knn_num < 3:
+        raise ValueError("knn_num must be >= 3.")
+    if angle_threshold_deg < 0.0:
+        raise ValueError("angle_threshold_deg must be >= 0.")
+
+    num_points = len(point_cloud.points)
+    if num_points <= knn_num:
+        raise ValueError("Point count must be larger than knn_num.")
+
+    working_cloud = clone_point_cloud(point_cloud)
+    working_cloud.estimate_normals(
+        search_param=o3d.geometry.KDTreeSearchParamKNN(knn=int(knn_num))
+    )
+
+    points = np.asarray(working_cloud.points, dtype=np.float64)
+    normals = np.asarray(working_cloud.normals, dtype=np.float64)
+    tree = o3d.geometry.KDTreeFlann(working_cloud)
+    mean_angles_deg = np.zeros(num_points, dtype=np.float64)
+
+    for i in range(num_points):
+        _, idx, _ = tree.search_knn_vector_3d(points[i], int(knn_num) + 1)
+        current_normal = normals[i]
+        angle_values: list[float] = []
+        for neighbor_idx in idx[1:]:
+            angle_values.append(
+                _angle_between_vectors_deg(current_normal, normals[int(neighbor_idx)])
+            )
+        if angle_values:
+            mean_angles_deg[i] = float(np.mean(np.asarray(angle_values, dtype=np.float64)))
+
+    keypoint_indices = np.flatnonzero(mean_angles_deg >= float(angle_threshold_deg)).astype(np.int32)
+    if keypoint_indices.size == 0:
+        raise ValueError("No keypoints found. Reduce the angle threshold or increase knn_num.")
+
+    keypoint_cloud = point_cloud.select_by_index(keypoint_indices.tolist())
+    keypoint_cloud.paint_uniform_color((1.0, 0.0, 0.0))
+
+    colors = np.tile(np.array([0.0, 1.0, 0.0]), (num_points, 1))
+    colors[keypoint_indices] = np.array([1.0, 0.0, 0.0])
+    highlighted_cloud = clone_point_cloud(point_cloud)
+    highlighted_cloud.colors = o3d.utility.Vector3dVector(colors.astype(np.float64))
+
+    return NormalAngleKeypointResult(
+        keypoint_cloud=keypoint_cloud,
+        highlighted_cloud=highlighted_cloud,
+        keypoint_indices=keypoint_indices,
+        mean_angles_deg=mean_angles_deg,
+        keypoint_ratio=float(keypoint_indices.size / max(1, num_points)),
+        knn_num=int(knn_num),
+        angle_threshold_deg=float(angle_threshold_deg),
     )
 
 

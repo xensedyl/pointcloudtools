@@ -15,6 +15,7 @@ from utils import (
     run_bounding_boxes,
     run_convex_hull,
     run_iss_keypoints,
+    run_normal_angle_keypoints,
     run_normal_estimation,
     run_surface_curvature,
     segment_by_curvature_range,
@@ -825,6 +826,116 @@ def _render_iss_module(source_current: o3d.geometry.PointCloud) -> None:
         st.success("已将 ISS 关键点应用到当前点云。")
 
 
+def _render_normal_angle_keypoint_module(source_current: o3d.geometry.PointCloud) -> None:
+    st.markdown("### 法向量夹角特征点")
+    st.caption("基于点与其邻域法向量夹角均值提取特征点，角度较大的区域通常对应边缘或几何变化明显的位置。")
+    st.info(
+        "算法流程：先用 K 近邻估计每个点的法线，再计算当前点法线与邻域法线之间的夹角均值。"
+        "当夹角均值大于阈值时，把该点判定为特征点。"
+    )
+
+    knn_num = int(
+        st.number_input(
+            "K 近邻个数",
+            min_value=3,
+            max_value=2000000,
+            value=10,
+            step=1,
+            key="normal_angle_knn_num",
+        )
+    )
+    st.caption("K 近邻个数：用于法线估计和夹角统计，越大越平滑，越小越敏感。")
+
+    angle_threshold_deg = st.number_input(
+        "夹角均值阈值（度）",
+        min_value=0.0,
+        max_value=180.0,
+        value=60.0,
+        step=1.0,
+        format=UI_FLOAT_FORMAT,
+        key="normal_angle_threshold_deg",
+    )
+    st.caption("夹角均值阈值：超过该阈值的点会被判定为特征点，阈值越大提取到的点通常越少。")
+
+    if st.button("计算法向量夹角特征点", use_container_width=True):
+        try:
+            result = run_normal_angle_keypoints(
+                source_current,
+                knn_num=int(knn_num),
+                angle_threshold_deg=float(angle_threshold_deg),
+            )
+        except ValueError as exc:
+            st.error(f"法向量夹角特征点提取失败: {exc}")
+        else:
+            st.session_state.normal_angle_keypoint_cloud = result.keypoint_cloud
+            st.session_state.normal_angle_highlighted_cloud = result.highlighted_cloud
+            st.session_state.normal_angle_keypoint_indices = result.keypoint_indices
+            st.session_state.normal_angle_mean_angles_deg = result.mean_angles_deg
+            st.session_state.normal_angle_keypoint_ratio = result.keypoint_ratio
+            st.session_state.normal_angle_last_knn_num = result.knn_num
+            st.session_state.normal_angle_last_threshold_deg = result.angle_threshold_deg
+            st.success(
+                f"法向量夹角特征点提取完成: 特征点数={len(result.keypoint_indices):,} "
+                f"| 占比={result.keypoint_ratio * 100:.2f}%"
+            )
+
+    keypoint_cloud = st.session_state.normal_angle_keypoint_cloud
+    highlighted_cloud = st.session_state.normal_angle_highlighted_cloud
+    keypoint_indices = st.session_state.normal_angle_keypoint_indices
+    mean_angles_deg = st.session_state.normal_angle_mean_angles_deg
+    keypoint_ratio = st.session_state.normal_angle_keypoint_ratio
+
+    if (
+        keypoint_cloud is None
+        or highlighted_cloud is None
+        or keypoint_indices is None
+        or mean_angles_deg is None
+    ):
+        return
+
+    st.plotly_chart(
+        build_point_cloud_figure(highlighted_cloud, "法向量夹角特征点高亮结果"),
+        use_container_width=True,
+    )
+    st.plotly_chart(
+        build_point_cloud_figure(keypoint_cloud, "法向量夹角特征点点云"),
+        use_container_width=True,
+    )
+
+    selected_angles = mean_angles_deg[keypoint_indices]
+    c1, c2, c3 = st.columns(3)
+    c1.metric("特征点数", f"{len(keypoint_indices):,}")
+    c2.metric("特征点占比", f"{(keypoint_ratio or 0.0) * 100:.2f}%")
+    c3.metric("特征点平均夹角", f"{float(np.mean(selected_angles)):.3f}")
+
+    st.dataframe(
+        np.asarray(keypoint_cloud.points)[:20, :],
+        use_container_width=True,
+        hide_index=True,
+    )
+
+    if st.button("应用法向量夹角特征点到当前点云", use_container_width=True):
+        effective_knn_num = st.session_state.get("normal_angle_last_knn_num")
+        effective_threshold_deg = st.session_state.get("normal_angle_last_threshold_deg")
+        if effective_knn_num is None:
+            effective_knn_num = int(knn_num)
+        if effective_threshold_deg is None:
+            effective_threshold_deg = float(angle_threshold_deg)
+        st.session_state.source_current = clone_point_cloud(keypoint_cloud)
+        clear_analysis_state()
+        clear_registration_state()
+        record_workflow_step(
+            category="source",
+            op="run_normal_angle_keypoints",
+            title="法向量夹角特征点提取",
+            params={
+                "knn_num": int(effective_knn_num),
+                "angle_threshold_deg": float(effective_threshold_deg),
+            },
+        )
+        st.success("已将法向量夹角特征点应用到当前点云。")
+
+
 def render_feature_tab() -> None:
     st.subheader("点云特征")
 
@@ -833,8 +944,8 @@ def render_feature_tab() -> None:
         st.info("请先加载源点云。")
         return
 
-    normal_tab, curvature_tab, hull_tab, bbox_tab, iss_tab = st.tabs(
-        ["法线", "曲率", "凸包", "包围盒", "ISS 关键点"]
+    normal_tab, curvature_tab, hull_tab, bbox_tab, iss_tab, normal_angle_tab = st.tabs(
+        ["法线", "曲率", "凸包", "包围盒", "ISS 关键点", "法向量夹角特征点"]
     )
 
     with normal_tab:
@@ -851,6 +962,9 @@ def render_feature_tab() -> None:
 
     with iss_tab:
         _render_iss_module(source_current)
+
+    with normal_angle_tab:
+        _render_normal_angle_keypoint_module(source_current)
 
 
 def render_curvature_tab() -> None:

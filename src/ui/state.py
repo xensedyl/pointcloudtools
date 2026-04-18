@@ -56,6 +56,13 @@ def init_state() -> None:
         "iss_last_non_max_radius": None,
         "iss_last_gamma_21": None,
         "iss_last_gamma_32": None,
+        "normal_angle_keypoint_cloud": None,
+        "normal_angle_highlighted_cloud": None,
+        "normal_angle_keypoint_indices": None,
+        "normal_angle_mean_angles_deg": None,
+        "normal_angle_keypoint_ratio": None,
+        "normal_angle_last_knn_num": None,
+        "normal_angle_last_threshold_deg": None,
         "bounding_box_result": None,
         "convex_hull_line_set": None,
         "convex_hull_vertex_cloud": None,
@@ -170,6 +177,13 @@ def clear_analysis_state() -> None:
     st.session_state.iss_last_non_max_radius = None
     st.session_state.iss_last_gamma_21 = None
     st.session_state.iss_last_gamma_32 = None
+    st.session_state.normal_angle_keypoint_cloud = None
+    st.session_state.normal_angle_highlighted_cloud = None
+    st.session_state.normal_angle_keypoint_indices = None
+    st.session_state.normal_angle_mean_angles_deg = None
+    st.session_state.normal_angle_keypoint_ratio = None
+    st.session_state.normal_angle_last_knn_num = None
+    st.session_state.normal_angle_last_threshold_deg = None
     st.session_state.bounding_box_result = None
     st.session_state.convex_hull_line_set = None
     st.session_state.convex_hull_vertex_cloud = None

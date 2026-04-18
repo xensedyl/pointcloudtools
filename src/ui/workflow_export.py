@@ -37,6 +37,7 @@ from utils import (
     run_bounding_boxes,
     run_convex_hull,
     run_iss_keypoints,
+    run_normal_angle_keypoints,
     run_euclidean_clustering,
     run_fast_euclidean_clustering,
     run_global_registration,
@@ -231,6 +232,14 @@ def _emit_source_step(step: dict[str, Any]) -> list[str]:
             f"gamma_32={_literal(params.get('gamma_32', 0.5))})"
         )
         lines.append("    current = _iss_result.keypoint_cloud")
+    elif op == "run_normal_angle_keypoints":
+        lines.append(
+            "    _normal_angle_result = run_normal_angle_keypoints("
+            "current, "
+            f"knn_num={_literal(params.get('knn_num', 10))}, "
+            f"angle_threshold_deg={_literal(params.get('angle_threshold_deg', 16.0))})"
+        )
+        lines.append("    current = _normal_angle_result.keypoint_cloud")
     elif op == "segment_by_curvature_range":
         lines.append(
             "    _curvature_result = run_surface_curvature("

@@ -8,6 +8,7 @@ from utils.feature_ops import (
     run_bounding_boxes,
     run_convex_hull,
     run_iss_keypoints,
+    run_normal_angle_keypoints,
     run_normal_estimation,
     run_surface_curvature,
 )
@@ -397,6 +398,34 @@ def test_iss_keypoints_returns_non_empty_subset() -> None:
     assert result.keypoint_indices.shape[0] > 0
     assert 0.0 < result.keypoint_ratio <= 1.0
     assert result.computation_ms >= 0.0
+    assert result.highlighted_cloud.has_colors()
+
+
+def test_normal_angle_keypoints_returns_non_empty_subset() -> None:
+    planes = []
+    axis = np.linspace(-1.0, 1.0, 15)
+    yy, zz = np.meshgrid(axis, axis)
+    xx_a = np.full_like(yy, -1.0, dtype=float)
+    xx_b = np.full_like(yy, 1.0, dtype=float)
+    planes.append(np.column_stack([xx_a.reshape(-1), yy.reshape(-1), zz.reshape(-1)]))
+    planes.append(np.column_stack([xx_b.reshape(-1), yy.reshape(-1), zz.reshape(-1)]))
+    xx, yy = np.meshgrid(axis, axis)
+    zz_a = np.full_like(xx, -1.0, dtype=float)
+    zz_b = np.full_like(xx, 1.0, dtype=float)
+    planes.append(np.column_stack([xx.reshape(-1), yy.reshape(-1), zz_a.reshape(-1)]))
+    planes.append(np.column_stack([xx.reshape(-1), yy.reshape(-1), zz_b.reshape(-1)]))
+    cloud = _build_point_cloud(np.vstack(planes))
+
+    result = run_normal_angle_keypoints(
+        cloud,
+        knn_num=10,
+        angle_threshold_deg=30.0,
+    )
+
+    assert len(result.keypoint_cloud.points) > 0
+    assert result.keypoint_indices.shape[0] > 0
+    assert result.mean_angles_deg.shape[0] == len(cloud.points)
+    assert 0.0 < result.keypoint_ratio <= 1.0
     assert result.highlighted_cloud.has_colors()
 
 
