@@ -287,6 +287,43 @@ def test_convex_hull_returns_vertex_subset_and_lines() -> None:
     assert result.hull_highlight_cloud.has_colors()
     assert 0.0 < result.hull_vertex_ratio < 1.0
     assert 0.0 < result.hull_interior_ratio < 1.0
+    assert np.isclose(result.surface_area, 6.0)
+    assert np.isclose(result.volume, 1.0)
+
+
+def test_convex_hull_volume_fallback_works_for_non_watertight_mesh() -> None:
+    planes = []
+    plane_specs = [
+        ("x", -1.0),
+        ("x", 1.0),
+        ("y", -0.5),
+        ("y", 0.5),
+        ("z", -0.25),
+        ("z", 0.25),
+    ]
+    a = np.linspace(-1.0, 1.0, 15)
+    b = np.linspace(-0.5, 0.5, 11)
+    c = np.linspace(-0.25, 0.25, 9)
+    for axis_name, axis_value in plane_specs:
+        if axis_name == "x":
+            yy, zz = np.meshgrid(b, c)
+            xx = np.full_like(yy, axis_value, dtype=float)
+            planes.append(np.column_stack([xx.reshape(-1), yy.reshape(-1), zz.reshape(-1)]))
+        elif axis_name == "y":
+            xx, zz = np.meshgrid(a, c)
+            yy = np.full_like(xx, axis_value, dtype=float)
+            planes.append(np.column_stack([xx.reshape(-1), yy.reshape(-1), zz.reshape(-1)]))
+        else:
+            xx, yy = np.meshgrid(a, b)
+            zz = np.full_like(xx, axis_value, dtype=float)
+            planes.append(np.column_stack([xx.reshape(-1), yy.reshape(-1), zz.reshape(-1)]))
+
+    cloud = _build_point_cloud(np.vstack(planes))
+
+    result = run_convex_hull(cloud)
+
+    assert np.isclose(result.surface_area, 7.0, atol=1e-6)
+    assert np.isclose(result.volume, 1.0, atol=1e-6)
 
 
 def test_segment_by_curvature_range_returns_subset() -> None:

@@ -50,6 +50,8 @@ class ConvexHullResult:
     hull_interior_indices: np.ndarray
     hull_vertex_ratio: float
     hull_interior_ratio: float
+    surface_area: float
+    volume: float
 
 
 def _jet_colormap(normalized: np.ndarray) -> np.ndarray:
@@ -340,6 +342,27 @@ def run_convex_hull(
     hull_removed_cloud = point_cloud.select_by_index(indices.tolist(), invert=True)
     hull_line_set = o3d.geometry.LineSet.create_from_triangle_mesh(hull_mesh)
     hull_line_set.paint_uniform_color((1.0, 0.0, 0.0))
+    surface_area = float(hull_mesh.get_surface_area())
+    try:
+        volume = float(hull_mesh.get_volume())
+    except RuntimeError:
+        vertices = np.asarray(hull_mesh.vertices, dtype=np.float64)
+        triangles = np.asarray(hull_mesh.triangles, dtype=np.int32)
+        if triangles.size == 0 or vertices.size == 0:
+            volume = 0.0
+        else:
+            tri_points = vertices[triangles]
+            hull_center = vertices.mean(axis=0)
+            centered_triangles = tri_points - hull_center
+            signed_volumes = (
+                np.einsum(
+                    "ij,ij->i",
+                    centered_triangles[:, 0],
+                    np.cross(centered_triangles[:, 1], centered_triangles[:, 2]),
+                )
+                / 6.0
+            )
+            volume = float(abs(signed_volumes.sum()))
 
     points = np.asarray(point_cloud.points, dtype=np.float64)
     interior_indices = np.empty((0,), dtype=np.int32)
@@ -374,4 +397,6 @@ def run_convex_hull(
         hull_interior_indices=interior_indices,
         hull_vertex_ratio=float(indices.size / max(1, len(point_cloud.points))),
         hull_interior_ratio=float(interior_indices.size / max(1, len(point_cloud.points))),
+        surface_area=surface_area,
+        volume=volume,
     )

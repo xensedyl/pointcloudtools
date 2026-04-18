@@ -460,10 +460,14 @@ def _render_convex_hull_module(source_current: o3d.geometry.PointCloud) -> None:
             st.session_state.convex_hull_interior_indices = result.hull_interior_indices
             st.session_state.convex_hull_vertex_ratio = result.hull_vertex_ratio
             st.session_state.convex_hull_interior_ratio = result.hull_interior_ratio
+            st.session_state.convex_hull_surface_area = result.surface_area
+            st.session_state.convex_hull_volume = result.volume
             st.success(
                 f"凸包计算完成: 顶点数={len(result.hull_vertex_indices):,} "
                 f"| 顶点占比={result.hull_vertex_ratio * 100:.2f}% "
-                f"| 内部点数={len(result.hull_interior_indices):,}"
+                f"| 内部点数={len(result.hull_interior_indices):,} "
+                f"| 表面积={result.surface_area:.9f} "
+                f"| 体积={result.volume:.9f}"
             )
 
     hull_line_set = st.session_state.convex_hull_line_set
@@ -475,6 +479,8 @@ def _render_convex_hull_module(source_current: o3d.geometry.PointCloud) -> None:
     hull_interior_indices = st.session_state.convex_hull_interior_indices
     hull_vertex_ratio = st.session_state.convex_hull_vertex_ratio
     hull_interior_ratio = st.session_state.convex_hull_interior_ratio
+    hull_surface_area = st.session_state.convex_hull_surface_area
+    hull_volume = st.session_state.convex_hull_volume
 
     if (
         hull_line_set is None
@@ -496,11 +502,13 @@ def _render_convex_hull_module(source_current: o3d.geometry.PointCloud) -> None:
         use_container_width=True,
     )
 
-    c1, c2, c3, c4 = st.columns(4)
+    c1, c2, c3, c4, c5, c6 = st.columns(6)
     c1.metric("凸包顶点数", f"{len(hull_vertex_indices):,}")
     c2.metric("凸包顶点占比", f"{(hull_vertex_ratio or 0.0) * 100:.2f}%")
     c3.metric("去除凸包顶点后点数", f"{len(hull_removed_cloud.points):,}")
     c4.metric("内部点数", f"{len(hull_interior_indices):,}")
+    c5.metric("表面积", f"{(hull_surface_area or 0.0):.9f}")
+    c6.metric("体积", f"{(hull_volume or 0.0):.9f}")
     st.caption(f"内部点占比: {(hull_interior_ratio or 0.0) * 100:.2f}%")
 
     st.dataframe(

@@ -50,6 +50,8 @@ def init_state() -> None:
         "convex_hull_interior_indices": None,
         "convex_hull_vertex_ratio": None,
         "convex_hull_interior_ratio": None,
+        "convex_hull_surface_area": None,
+        "convex_hull_volume": None,
         "target_cloud": None,
         "coarse_registration_result": None,
         "registration_result": None,
@@ -151,6 +153,8 @@ def clear_analysis_state() -> None:
     st.session_state.convex_hull_interior_indices = None
     st.session_state.convex_hull_vertex_ratio = None
     st.session_state.convex_hull_interior_ratio = None
+    st.session_state.convex_hull_surface_area = None
+    st.session_state.convex_hull_volume = None
     st.session_state.normal_last_radius = None
     st.session_state.normal_last_min_neighbors = None
     st.session_state.normal_last_max_neighbors = None
