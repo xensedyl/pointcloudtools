@@ -1,12 +1,15 @@
-"""Feature-related tabs (curvature and segmentation)."""
+"""Point-cloud feature tab (normals, curvature, segmentation)."""
 from __future__ import annotations
 
 import numpy as np
+import open3d as o3d
 import streamlit as st
 
 from utils import (
+    build_normal_figure,
     build_point_cloud_figure,
     clone_point_cloud,
+    run_normal_estimation,
     run_surface_curvature,
     segment_by_curvature_range,
 )
@@ -19,13 +22,152 @@ from .state import (
 )
 
 
-def render_curvature_tab() -> None:
-    st.subheader("点云曲率")
+def _apply_normals_to_current(
+    source_current: o3d.geometry.PointCloud,
+    normals: np.ndarray,
+    *,
+    valid_ratio: float,
+    radius: float,
+    min_neighbors: int,
+    max_neighbors: int,
+) -> None:
+    updated_cloud = clone_point_cloud(source_current)
+    updated_cloud.normals = o3d.utility.Vector3dVector(normals.astype(np.float64))
 
-    source_current = st.session_state.source_current
-    if source_current is None:
-        st.info("请先加载源点云。")
+    st.session_state.source_current = updated_cloud
+    clear_analysis_state()
+    clear_registration_state()
+
+    st.session_state.normal_vectors = normals.copy()
+    st.session_state.normal_cloud = clone_point_cloud(updated_cloud)
+    st.session_state.normal_valid_ratio = float(valid_ratio)
+    st.session_state.normal_last_radius = float(radius)
+    st.session_state.normal_last_min_neighbors = int(min_neighbors)
+    st.session_state.normal_last_max_neighbors = int(max_neighbors)
+
+    record_workflow_step(
+        category="source",
+        op="run_normal_estimation",
+        title="法线估计",
+        params={
+            "radius": float(radius),
+            "min_neighbors": int(min_neighbors),
+            "max_neighbors": int(max_neighbors),
+        },
+    )
+    st.success("已将法线写入当前点云。")
+
+
+def _sync_max_neighbors_state(state_key: str, min_neighbors: int, default_value: int = 30) -> int:
+    current_value = int(st.session_state.get(state_key, default_value))
+    if current_value < min_neighbors:
+        current_value = min_neighbors
+        st.session_state[state_key] = current_value
+    return current_value
+
+
+def _render_normal_module(source_current: o3d.geometry.PointCloud) -> None:
+    st.markdown("### 法线")
+    st.caption("基于局部邻域 PCA 估计点云法线。")
+
+    radius = st.number_input(
+        "法线搜索半径",
+        min_value=0.00000001,
+        max_value=1000.0,
+        value=0.003,
+        step=0.0001,
+        format=UI_FLOAT_FORMAT,
+        key="normal_radius",
+    )
+    min_neighbors = st.number_input(
+        "法线最小邻域点数",
+        min_value=3,
+        max_value=2000000,
+        value=6,
+        step=1,
+        key="normal_min_neighbors",
+    )
+    current_max_neighbors = _sync_max_neighbors_state(
+        state_key="normal_max_neighbors",
+        min_neighbors=int(min_neighbors),
+    )
+    max_neighbors = st.number_input(
+        "法线最大邻域点数",
+        min_value=int(min_neighbors),
+        max_value=2000000,
+        value=current_max_neighbors,
+        step=1,
+        key="normal_max_neighbors",
+    )
+
+    if st.button("计算法线", use_container_width=True):
+        try:
+            result = run_normal_estimation(
+                source_current,
+                radius=float(radius),
+                min_neighbors=int(min_neighbors),
+                max_neighbors=int(max_neighbors),
+            )
+        except ValueError as exc:
+            st.error(f"法线计算失败: {exc}")
+        else:
+            st.session_state.normal_vectors = result.normals
+            st.session_state.normal_cloud = result.normal_cloud
+            st.session_state.normal_valid_ratio = result.valid_ratio
+            st.session_state.normal_last_radius = float(radius)
+            st.session_state.normal_last_min_neighbors = int(min_neighbors)
+            st.session_state.normal_last_max_neighbors = int(max_neighbors)
+            st.success(f"法线计算完成: valid_ratio={result.valid_ratio * 100:.2f}%")
+
+    normal_cloud = st.session_state.normal_cloud
+    normal_vectors = st.session_state.normal_vectors
+    normal_valid_ratio = st.session_state.normal_valid_ratio
+
+    if normal_cloud is None or normal_vectors is None:
         return
+
+    st.plotly_chart(
+        build_normal_figure(normal_cloud, "法线估计结果"),
+        use_container_width=True,
+    )
+
+    valid_normal_mask = np.linalg.norm(normal_vectors, axis=1) > 0
+    valid_normals = normal_vectors[valid_normal_mask]
+
+    c1, c2, c3 = st.columns(3)
+    c1.metric("有效法线比例", f"{(normal_valid_ratio or 0.0) * 100:.2f}%")
+    c2.metric("有效法线点数", f"{valid_normals.shape[0]:,}")
+    c3.metric("总点数", f"{normal_vectors.shape[0]:,}")
+
+    st.dataframe(
+        valid_normals[:10, :],
+        use_container_width=True,
+        hide_index=True,
+    )
+
+    if st.button("应用法线到当前点云", use_container_width=True):
+        effective_radius = st.session_state.get("normal_last_radius")
+        effective_min_neighbors = st.session_state.get("normal_last_min_neighbors")
+        effective_max_neighbors = st.session_state.get("normal_last_max_neighbors")
+        if effective_radius is None:
+            effective_radius = float(radius)
+        if effective_min_neighbors is None:
+            effective_min_neighbors = int(min_neighbors)
+        if effective_max_neighbors is None:
+            effective_max_neighbors = int(max_neighbors)
+        _apply_normals_to_current(
+            source_current=source_current,
+            normals=normal_vectors,
+            valid_ratio=float(normal_valid_ratio or 0.0),
+            radius=float(effective_radius),
+            min_neighbors=int(effective_min_neighbors),
+            max_neighbors=int(effective_max_neighbors),
+        )
+
+
+def _render_curvature_module(source_current: o3d.geometry.PointCloud) -> None:
+    st.markdown("### 曲率")
+    st.caption("基于局部邻域 PCA 特征值计算表面曲率。")
 
     radius = st.number_input(
         "曲率搜索半径",
@@ -37,12 +179,24 @@ def render_curvature_tab() -> None:
         key="curvature_radius",
     )
     min_neighbors = st.number_input(
-        "最小邻域点数",
+        "曲率最小邻域点数",
         min_value=3,
         max_value=2000000,
         value=6,
         step=1,
         key="curvature_min_neighbors",
+    )
+    current_max_neighbors = _sync_max_neighbors_state(
+        state_key="curvature_max_neighbors",
+        min_neighbors=int(min_neighbors),
+    )
+    max_neighbors = st.number_input(
+        "曲率最大邻域点数",
+        min_value=int(min_neighbors),
+        max_value=2000000,
+        value=current_max_neighbors,
+        step=1,
+        key="curvature_max_neighbors",
     )
 
     if st.button("计算曲率", use_container_width=True):
@@ -51,6 +205,7 @@ def render_curvature_tab() -> None:
                 source_current,
                 radius=float(radius),
                 min_neighbors=int(min_neighbors),
+                max_neighbors=int(max_neighbors),
             )
         except ValueError as exc:
             st.error(f"曲率计算失败: {exc}")
@@ -60,6 +215,7 @@ def render_curvature_tab() -> None:
             st.session_state.curvature_valid_ratio = result.valid_ratio
             st.session_state.curvature_last_radius = float(radius)
             st.session_state.curvature_last_min_neighbors = int(min_neighbors)
+            st.session_state.curvature_last_max_neighbors = int(max_neighbors)
 
             valid_curvature = result.curvature[result.curvature > 0]
             if valid_curvature.size == 0:
@@ -76,97 +232,103 @@ def render_curvature_tab() -> None:
     curvature_values = st.session_state.curvature_values
     valid_ratio = st.session_state.curvature_valid_ratio
 
-    if curvature_cloud is not None and curvature_values is not None:
-        st.plotly_chart(
-            build_point_cloud_figure(curvature_cloud, "曲率热力图（Jet）"),
-            use_container_width=True,
-        )
+    if curvature_cloud is None or curvature_values is None:
+        return
 
-        valid_curvature = curvature_values[curvature_values > 0]
-        if valid_curvature.size > 0:
-            c1, c2, c3, c4 = st.columns(4)
-            c1.metric("有效点比例", f"{(valid_ratio or 0.0) * 100:.2f}%")
-            c2.metric("最小曲率", f"{valid_curvature.min():.3e}")
-            c3.metric("最大曲率", f"{valid_curvature.max():.3e}")
-            c4.metric("平均曲率", f"{valid_curvature.mean():.3e}")
+    st.plotly_chart(
+        build_point_cloud_figure(curvature_cloud, "曲率热力图（Jet）"),
+        use_container_width=True,
+    )
 
-            hist, bin_edges = np.histogram(valid_curvature, bins=60)
-            st.bar_chart(
-                data={
-                    "curvature_center": 0.5 * (bin_edges[:-1] + bin_edges[1:]),
-                    "count": hist,
-                },
-                x="curvature_center",
-                y="count",
+    valid_curvature = curvature_values[curvature_values > 0]
+    if valid_curvature.size == 0:
+        return
+
+    c1, c2, c3, c4 = st.columns(4)
+    c1.metric("有效点比例", f"{(valid_ratio or 0.0) * 100:.2f}%")
+    c2.metric("最小曲率", f"{valid_curvature.min():.3e}")
+    c3.metric("最大曲率", f"{valid_curvature.max():.3e}")
+    c4.metric("平均曲率", f"{valid_curvature.mean():.3e}")
+
+    hist, bin_edges = np.histogram(valid_curvature, bins=60)
+    st.bar_chart(
+        data={
+            "curvature_center": 0.5 * (bin_edges[:-1] + bin_edges[1:]),
+            "count": hist,
+        },
+        x="curvature_center",
+        y="count",
+    )
+
+    st.markdown("#### 根据曲率分割")
+    curv_min = float(valid_curvature.min())
+    curv_max = float(valid_curvature.max())
+    range_step = max((curv_max - curv_min) / 500.0, 1e-10)
+
+    range_min, range_max = st.slider(
+        "曲率分割范围",
+        min_value=curv_min,
+        max_value=curv_max,
+        value=(curv_min, curv_max),
+        step=float(range_step),
+        format=UI_FLOAT_FORMAT,
+        key="curvature_range_slider",
+    )
+
+    apply_to_current = st.checkbox(
+        "分割后将选中结果更新为当前点云",
+        value=False,
+        key="curvature_apply_to_current",
+    )
+
+    if st.button("执行曲率分割", use_container_width=True):
+        try:
+            seg_result = segment_by_curvature_range(
+                point_cloud=source_current,
+                curvature=curvature_values,
+                lower_threshold=float(range_min),
+                upper_threshold=float(range_max),
+            )
+        except ValueError as exc:
+            st.error(f"曲率分割失败: {exc}")
+        else:
+            st.session_state.curvature_segmented_cloud = seg_result.colored_cloud
+            st.session_state.curvature_selected_cloud = seg_result.selected_cloud
+            st.session_state.curvature_selected_ratio = seg_result.selected_ratio_valid
+
+            st.success(
+                f"曲率分割完成: 曲率百分比(在有效曲率点中)="
+                f"{seg_result.selected_ratio_valid * 100:.2f}% "
+                f"| 总点占比={seg_result.selected_ratio_total * 100:.2f}% "
+                f"| 范围=[{seg_result.lower_threshold:.8e}, {seg_result.upper_threshold:.8e}]"
             )
 
-            st.markdown("#### 根据曲率分割")
-            curv_min = float(valid_curvature.min())
-            curv_max = float(valid_curvature.max())
-            range_step = max((curv_max - curv_min) / 500.0, 1e-10)
-
-            range_min, range_max = st.slider(
-                "曲率分割范围",
-                min_value=curv_min,
-                max_value=curv_max,
-                value=(curv_min, curv_max),
-                step=float(range_step),
-                format=UI_FLOAT_FORMAT,
-                key="curvature_range_slider",
-            )
-
-            apply_to_current = st.checkbox(
-                "分割后将选中结果更新为当前点云",
-                value=False,
-                key="curvature_apply_to_current",
-            )
-
-            if st.button("执行曲率分割", use_container_width=True):
-                try:
-                    seg_result = segment_by_curvature_range(
-                        point_cloud=source_current,
-                        curvature=curvature_values,
-                        lower_threshold=float(range_min),
-                        upper_threshold=float(range_max),
-                    )
-                except ValueError as exc:
-                    st.error(f"曲率分割失败: {exc}")
-                else:
-                    st.session_state.curvature_segmented_cloud = seg_result.colored_cloud
-                    st.session_state.curvature_selected_cloud = seg_result.selected_cloud
-                    st.session_state.curvature_selected_ratio = seg_result.selected_ratio_valid
-
-                    st.success(
-                        f"曲率分割完成: 曲率百分比(在有效曲率点中)="
-                        f"{seg_result.selected_ratio_valid * 100:.2f}% "
-                        f"| 总点占比={seg_result.selected_ratio_total * 100:.2f}% "
-                        f"| 范围=[{seg_result.lower_threshold:.8e}, {seg_result.upper_threshold:.8e}]"
-                    )
-
-                    if apply_to_current:
-                        effective_radius = st.session_state.get("curvature_last_radius")
-                        effective_min_neighbors = st.session_state.get(
-                            "curvature_last_min_neighbors"
-                        )
-                        if effective_radius is None:
-                            effective_radius = float(radius)
-                        if effective_min_neighbors is None:
-                            effective_min_neighbors = int(min_neighbors)
-                        st.session_state.source_current = clone_point_cloud(seg_result.selected_cloud)
-                        clear_analysis_state()
-                        clear_registration_state()
-                        record_workflow_step(
-                            category="source",
-                            op="segment_by_curvature_range",
-                            title="曲率范围分割",
-                            params={
-                                "curvature_radius": float(effective_radius),
-                                "curvature_min_neighbors": int(effective_min_neighbors),
-                                "lower_threshold": float(range_min),
-                                "upper_threshold": float(range_max),
-                            },
-                        )
-                        st.success("已将曲率分割选中结果应用到当前点云。")
+            if apply_to_current:
+                effective_radius = st.session_state.get("curvature_last_radius")
+                effective_min_neighbors = st.session_state.get("curvature_last_min_neighbors")
+                effective_max_neighbors = st.session_state.get("curvature_last_max_neighbors")
+                if effective_radius is None:
+                    effective_radius = float(radius)
+                if effective_min_neighbors is None:
+                    effective_min_neighbors = int(min_neighbors)
+                if effective_max_neighbors is None:
+                    effective_max_neighbors = int(max_neighbors)
+                st.session_state.source_current = clone_point_cloud(seg_result.selected_cloud)
+                clear_analysis_state()
+                clear_registration_state()
+                record_workflow_step(
+                    category="source",
+                    op="segment_by_curvature_range",
+                    title="曲率范围分割",
+                    params={
+                        "curvature_radius": float(effective_radius),
+                        "curvature_min_neighbors": int(effective_min_neighbors),
+                        "curvature_max_neighbors": int(effective_max_neighbors),
+                        "lower_threshold": float(range_min),
+                        "upper_threshold": float(range_max),
+                    },
+                )
+                st.success("已将曲率分割选中结果应用到当前点云。")
 
     segmented_cloud = st.session_state.curvature_segmented_cloud
     if segmented_cloud is not None:
@@ -179,3 +341,24 @@ def render_curvature_tab() -> None:
         )
         selected_ratio = st.session_state.curvature_selected_ratio or 0.0
         st.caption(f"当前分割选中比例: {selected_ratio * 100:.2f}%")
+
+
+def render_feature_tab() -> None:
+    st.subheader("点云特征")
+
+    source_current = st.session_state.source_current
+    if source_current is None:
+        st.info("请先加载源点云。")
+        return
+
+    normal_tab, curvature_tab = st.tabs(["法线", "曲率"])
+
+    with normal_tab:
+        _render_normal_module(source_current)
+
+    with curvature_tab:
+        _render_curvature_module(source_current)
+
+
+def render_curvature_tab() -> None:
+    render_feature_tab()

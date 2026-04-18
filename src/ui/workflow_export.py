@@ -39,6 +39,7 @@ from utils import (
     run_global_registration,
     run_icp_registration,
     run_kmeans_clustering,
+    run_normal_estimation,
     run_plane_segmentation,
     run_surface_curvature,
     run_sphere_segmentation,
@@ -181,12 +182,22 @@ def _emit_source_step(step: dict[str, Any]) -> list[str]:
             f"min_inliers={_literal(params.get('min_inliers'))})"
         )
         lines.append("    current = _sphere_result.inlier_cloud")
+    elif op == "run_normal_estimation":
+        lines.append(
+            "    _normal_result = run_normal_estimation("
+            "current, "
+            f"radius={_literal(params.get('radius'))}, "
+            f"min_neighbors={_literal(params.get('min_neighbors'))}, "
+            f"max_neighbors={_literal(params.get('max_neighbors'))})"
+        )
+        lines.append("    current = _normal_result.normal_cloud")
     elif op == "segment_by_curvature_range":
         lines.append(
             "    _curvature_result = run_surface_curvature("
             "current, "
             f"radius={_literal(params.get('curvature_radius'))}, "
-            f"min_neighbors={_literal(params.get('curvature_min_neighbors'))})"
+            f"min_neighbors={_literal(params.get('curvature_min_neighbors'))}, "
+            f"max_neighbors={_literal(params.get('curvature_max_neighbors', 30))})"
         )
         lines.append(
             "    _curv_segment = segment_by_curvature_range("

@@ -148,6 +148,101 @@ def build_point_cloud_figure(
     return fig
 
 
+def _auto_normal_scale(points: np.ndarray) -> float:
+    if points.shape[0] == 0:
+        return 1.0
+    extent = np.ptp(points, axis=0)
+    diagonal = float(np.linalg.norm(extent))
+    return max(diagonal * 0.03, 1e-6)
+
+
+def build_normal_figure(
+    point_cloud: o3d.geometry.PointCloud,
+    title: str,
+    max_points: int | None = DEFAULT_MAX_POINTS,
+    max_normals: int = 1500,
+    normal_scale: float | None = None,
+) -> go.Figure:
+    sampled_points, sampled_colors = _extract_points_and_colors(
+        point_cloud=point_cloud,
+        max_points=max_points,
+        fallback_color=(0.1, 0.5, 0.9),
+    )
+
+    fig = go.Figure()
+
+    if sampled_points.shape[0] > 0:
+        fig.add_trace(
+            go.Scatter3d(
+                x=sampled_points[:, 0],
+                y=sampled_points[:, 1],
+                z=sampled_points[:, 2],
+                mode="markers",
+                marker={
+                    "size": DEFAULT_MARKER_SIZE,
+                    "opacity": 0.85,
+                    "color": _to_rgb_strings(sampled_colors),
+                },
+                name="Points",
+            )
+        )
+
+    scene_points = sampled_points
+    if point_cloud.has_normals() and sampled_points.shape[0] > 0:
+        points = np.asarray(point_cloud.points)
+        normals = np.asarray(point_cloud.normals)
+        valid_mask = np.all(np.isfinite(points), axis=1) & np.all(np.isfinite(normals), axis=1)
+        points = points[valid_mask]
+        normals = normals[valid_mask]
+
+        normal_norms = np.linalg.norm(normals, axis=1)
+        valid_normal_mask = normal_norms > 1e-12
+        points = points[valid_normal_mask]
+        normals = normals[valid_normal_mask]
+
+        if points.shape[0] > 0:
+            valid_idx = _sample_indices(points.shape[0], max_normals)
+            line_points = points[valid_idx]
+            line_normals = normals[valid_idx]
+            scale = _auto_normal_scale(points) if normal_scale is None else normal_scale
+            endpoints = line_points + line_normals * float(scale)
+
+            x_lines: list[float | None] = []
+            y_lines: list[float | None] = []
+            z_lines: list[float | None] = []
+            for start, end in zip(line_points, endpoints, strict=False):
+                x_lines.extend([float(start[0]), float(end[0]), None])
+                y_lines.extend([float(start[1]), float(end[1]), None])
+                z_lines.extend([float(start[2]), float(end[2]), None])
+
+            fig.add_trace(
+                go.Scatter3d(
+                    x=x_lines,
+                    y=y_lines,
+                    z=z_lines,
+                    mode="lines",
+                    line={"width": 3, "color": "rgb(220,80,60)"},
+                    name="Normals",
+                )
+            )
+            scene_points = np.vstack([sampled_points, endpoints])
+
+    fig.update_layout(
+        title=title,
+        template="plotly_white",
+        scene=_build_scene(scene_points),
+        margin={"l": 0, "r": 0, "t": 45, "b": 0},
+        legend={
+            "orientation": "h",
+            "yanchor": "bottom",
+            "y": 1.02,
+            "xanchor": "right",
+            "x": 1,
+        },
+    )
+    return fig
+
+
 def build_registration_figure(
     source: o3d.geometry.PointCloud,
     target: o3d.geometry.PointCloud,

@@ -32,6 +32,9 @@ def init_state() -> None:
         "sphere_outlier_cloud": None,
         "sphere_center": None,
         "sphere_radius": None,
+        "normal_vectors": None,
+        "normal_cloud": None,
+        "normal_valid_ratio": None,
         "curvature_values": None,
         "curvature_colored_cloud": None,
         "curvature_valid_ratio": None,
@@ -44,8 +47,12 @@ def init_state() -> None:
         "registered_source": None,
         "cluster_count": 0,
         "workflow_steps": [],
+        "normal_last_radius": None,
+        "normal_last_min_neighbors": None,
+        "normal_last_max_neighbors": None,
         "curvature_last_radius": None,
         "curvature_last_min_neighbors": None,
+        "curvature_last_max_neighbors": None,
         "render_use_sampling": False,
         "render_max_points": 20000,
     }
@@ -113,14 +120,21 @@ def clear_analysis_state() -> None:
     st.session_state.sphere_outlier_cloud = None
     st.session_state.sphere_center = None
     st.session_state.sphere_radius = None
+    st.session_state.normal_vectors = None
+    st.session_state.normal_cloud = None
+    st.session_state.normal_valid_ratio = None
     st.session_state.curvature_values = None
     st.session_state.curvature_colored_cloud = None
     st.session_state.curvature_valid_ratio = None
     st.session_state.curvature_segmented_cloud = None
     st.session_state.curvature_selected_cloud = None
     st.session_state.curvature_selected_ratio = None
+    st.session_state.normal_last_radius = None
+    st.session_state.normal_last_min_neighbors = None
+    st.session_state.normal_last_max_neighbors = None
     st.session_state.curvature_last_radius = None
     st.session_state.curvature_last_min_neighbors = None
+    st.session_state.curvature_last_max_neighbors = None
     st.session_state.cluster_count = 0
 
 

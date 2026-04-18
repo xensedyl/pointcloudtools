@@ -4,7 +4,7 @@ import numpy as np
 import open3d as o3d
 
 from utils.filter_ops import apply_pass_through_filter, apply_voxel_downsample
-from utils.feature_ops import run_surface_curvature
+from utils.feature_ops import run_normal_estimation, run_surface_curvature
 from utils.segmentation_ops import (
     run_dbscan_clustering,
     run_euclidean_clustering,
@@ -129,7 +129,7 @@ def test_surface_curvature_output_size_and_range() -> None:
     points = rng.uniform(low=-0.5, high=0.5, size=(800, 3))
     cloud = _build_point_cloud(points)
 
-    result = run_surface_curvature(cloud, radius=0.2, min_neighbors=6)
+    result = run_surface_curvature(cloud, radius=0.2, min_neighbors=6, max_neighbors=30)
 
     assert result.curvature.shape[0] == len(cloud.points)
     assert len(result.colored_cloud.points) == len(cloud.points)
@@ -137,11 +137,33 @@ def test_surface_curvature_output_size_and_range() -> None:
     assert 0.0 <= result.valid_ratio <= 1.0
 
 
+def test_normal_estimation_output_size_and_unit_vectors() -> None:
+    rng = np.random.default_rng(321)
+    points = rng.uniform(low=-0.5, high=0.5, size=(800, 3))
+    cloud = _build_point_cloud(points)
+
+    result = run_normal_estimation(cloud, radius=0.2, min_neighbors=6, max_neighbors=30)
+
+    assert result.normals.shape == (len(cloud.points), 3)
+    assert len(result.normal_cloud.points) == len(cloud.points)
+    assert result.normal_cloud.has_normals()
+    assert 0.0 <= result.valid_ratio <= 1.0
+
+    valid_normals = result.normals[np.linalg.norm(result.normals, axis=1) > 0]
+    assert valid_normals.shape[0] > 0
+    assert np.allclose(np.linalg.norm(valid_normals, axis=1), 1.0, atol=1e-6)
+
+
 def test_segment_by_curvature_range_returns_subset() -> None:
     rng = np.random.default_rng(7)
     points = rng.uniform(low=-1.0, high=1.0, size=(1200, 3))
     cloud = _build_point_cloud(points)
-    curvature_result = run_surface_curvature(cloud, radius=0.35, min_neighbors=6)
+    curvature_result = run_surface_curvature(
+        cloud,
+        radius=0.35,
+        min_neighbors=6,
+        max_neighbors=30,
+    )
     valid = curvature_result.curvature[curvature_result.curvature > 0]
 
     q_low = float(np.quantile(valid, 0.2))
