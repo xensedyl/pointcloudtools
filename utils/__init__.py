@@ -55,8 +55,10 @@ from .segmentation_ops import (
     segment_by_curvature_range,
 )
 from .fitting_ops import (
+    MultiPlaneSegmentationResult,
     PlaneFitResult,
     SphereFitResult,
+    run_multi_plane_segmentation,
     run_plane_segmentation,
     run_sphere_segmentation,
 )
@@ -83,6 +85,7 @@ __all__ = [
     "EuclideanClusterResult",
     "KMeansResult",
     "NormalEstimationResult",
+    "MultiPlaneSegmentationResult",
     "PlaneFitResult",
     "SUPPORTED_EXTENSIONS",
     "RegistrationResult",
@@ -123,6 +126,7 @@ __all__ = [
     "run_normal_estimation",
     "run_global_registration",
     "run_icp_registration",
+    "run_multi_plane_segmentation",
     "run_plane_segmentation",
     "run_surface_curvature",
     "run_sphere_segmentation",

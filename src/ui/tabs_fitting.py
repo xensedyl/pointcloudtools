@@ -1,4 +1,4 @@
-"""Point-cloud fitting tab (plane and sphere)."""
+"""Point-cloud fitting tab."""
 from __future__ import annotations
 
 import numpy as np
@@ -6,8 +6,10 @@ import streamlit as st
 
 from utils import (
     build_plane_fit_figure,
+    build_point_cloud_figure,
     build_sphere_fit_figure,
     clone_point_cloud,
+    run_multi_plane_segmentation,
     run_plane_segmentation,
     run_sphere_segmentation,
 )
@@ -18,6 +20,27 @@ from .state import (
     clear_registration_state,
     record_workflow_step,
 )
+
+
+def _apply_cloud_to_current(
+    *,
+    cloud,
+    op: str,
+    title: str,
+    params: dict[str, int | float | str],
+    success_message: str,
+) -> None:
+    st.session_state.source_current = clone_point_cloud(cloud)
+    clear_analysis_state()
+    clear_registration_state()
+    record_workflow_step(
+        category="source",
+        op=op,
+        title=title,
+        params=params,
+    )
+    st.success(success_message)
+    st.rerun()
 
 
 def _render_plane_fit_module() -> None:
@@ -45,13 +68,8 @@ def _render_plane_fit_module() -> None:
         value=1000,
         step=10,
     )
-    apply_to_current = st.checkbox(
-        "拟合后将平面内点更新为当前点云",
-        value=False,
-        key="plane_apply_to_current",
-    )
 
-    if st.button("运行平面拟合", use_container_width=True, key="btn_run_plane_fit"):
+    if st.button("计算平面拟合", use_container_width=True, key="btn_run_plane_fit"):
         try:
             result = run_plane_segmentation(
                 source_current,
@@ -72,23 +90,6 @@ def _render_plane_fit_module() -> None:
                 f"| 模型: {a:.5f}x + {b:.5f}y + {c:.5f}z + {d:.5f} = 0"
             )
 
-            if apply_to_current:
-                st.session_state.source_current = clone_point_cloud(result.inlier_cloud)
-                clear_analysis_state()
-                clear_registration_state()
-                record_workflow_step(
-                    category="source",
-                    op="run_plane_segmentation",
-                    title="平面拟合（更新为平面内点）",
-                    params={
-                        "distance_threshold": float(distance_threshold),
-                        "ransac_n": int(ransac_n),
-                        "num_iterations": int(num_iterations),
-                        "select": "inlier",
-                    },
-                )
-                st.rerun()
-
     inlier_cloud = st.session_state.plane_inlier_cloud
     plane_model = st.session_state.plane_model
     if inlier_cloud is not None and plane_model is not None:
@@ -101,6 +102,197 @@ def _render_plane_fit_module() -> None:
             ),
             use_container_width=True,
         )
+
+        st.markdown("**更新当前点云**")
+        if st.button("应用平面内点到当前点云", use_container_width=True, key="btn_apply_plane_fit"):
+            _apply_cloud_to_current(
+                cloud=inlier_cloud,
+                op="run_plane_segmentation",
+                title="平面拟合（更新为平面内点）",
+                params={
+                    "distance_threshold": float(distance_threshold),
+                    "ransac_n": int(ransac_n),
+                    "num_iterations": int(num_iterations),
+                    "select": "inlier",
+                },
+                success_message="已将平面内点应用到当前点云。",
+            )
+
+
+def _render_multi_plane_fit_module() -> None:
+    source_current = st.session_state.source_current
+    if source_current is None:
+        st.info("请先加载源点云。")
+        return
+
+    st.info(
+        "算法流程：对当前点云反复执行 RANSAC 平面分割，每次提取一个平面后，"
+        "把该平面的内点从剩余点云中移除，再继续在剩余点云里寻找下一个平面。"
+        "当新平面的点数小于最小平面点数，或达到最大平面数量时停止。\n\n"
+        "理解方式：这个方法适合场景里存在多个较大、较明显的平面结构，"
+        "例如地面、墙面、桌面或箱体表面。距离阈值越大，越容易把附近点一起归入同一平面；"
+        "最小平面点数越大，保留下来的平面越偏向大结构；最大平面数量决定最多提取多少个平面。"
+    )
+
+    distance_threshold = st.number_input(
+        "距离阈值",
+        min_value=0.00000001,
+        max_value=1000.0,
+        value=0.01,
+        step=0.0005,
+        format=UI_FLOAT_FORMAT,
+        key="multi_plane_distance_threshold",
+    )
+    st.caption("距离阈值：点到拟合平面的距离小于该值时，会被视为该平面的内点。")
+
+    ransac_n = st.number_input(
+        "ransac_n",
+        min_value=3,
+        max_value=64,
+        value=3,
+        key="multi_plane_ransac_n",
+    )
+    st.caption("ransac_n：每次 RANSAC 随机采样时用于估计平面的点数。")
+
+    num_iterations = st.number_input(
+        "迭代次数",
+        min_value=10,
+        max_value=200000000,
+        value=1000,
+        step=10,
+        key="multi_plane_num_iterations",
+    )
+    st.caption("迭代次数：每个平面拟合时 RANSAC 的最大随机采样次数。")
+
+    min_plane_points = st.number_input(
+        "最小平面点数",
+        min_value=3,
+        max_value=200000000,
+        value=500,
+        step=10,
+        key="multi_plane_min_plane_points",
+    )
+    st.caption("最小平面点数：小于该点数的平面不会被保留，用于过滤零碎小平面。")
+
+    max_planes = st.number_input(
+        "最大平面数量",
+        min_value=1,
+        max_value=1000,
+        value=5,
+        step=1,
+        key="multi_plane_max_planes",
+    )
+    st.caption("最大平面数量：最多连续提取多少个平面，避免分割过多。")
+
+    random_seed = st.number_input(
+        "随机种子",
+        min_value=0,
+        max_value=2147483647,
+        value=42,
+        key="multi_plane_random_seed",
+    )
+    st.caption("随机种子：控制多平面结果的随机着色，固定后颜色分配可复现。")
+
+    if st.button("计算多个平面分割", use_container_width=True, key="btn_run_multi_plane_fit"):
+        try:
+            result = run_multi_plane_segmentation(
+                source_current,
+                distance_threshold=float(distance_threshold),
+                ransac_n=int(ransac_n),
+                num_iterations=int(num_iterations),
+                min_plane_points=int(min_plane_points),
+                max_planes=int(max_planes),
+                random_seed=int(random_seed),
+            )
+        except ValueError as exc:
+            st.error(f"多平面分割失败: {exc}")
+        else:
+            st.session_state.multi_plane_result_cloud = result.merged_plane_cloud
+            st.session_state.multi_plane_remaining_cloud = result.remaining_cloud
+            st.session_state.multi_plane_plane_models = [
+                model.tolist() for model in result.plane_models
+            ]
+            st.session_state.multi_plane_plane_sizes = result.plane_sizes
+
+            st.success(
+                f"多平面分割完成: 提取 {len(result.plane_clouds)} 个平面, "
+                f"平面点数={result.extracted_point_count}, 剩余点数={result.remaining_point_count}"
+            )
+
+    result_cloud = st.session_state.multi_plane_result_cloud
+    remaining_cloud = st.session_state.multi_plane_remaining_cloud
+    plane_models = st.session_state.multi_plane_plane_models
+    plane_sizes = st.session_state.multi_plane_plane_sizes
+    if result_cloud is not None and remaining_cloud is not None and plane_models is not None:
+        st.plotly_chart(
+            build_point_cloud_figure(
+                result_cloud,
+                "多平面分割结果（不同颜色表示不同平面）",
+            ),
+            use_container_width=True,
+        )
+        st.plotly_chart(
+            build_point_cloud_figure(
+                remaining_cloud,
+                "剩余非平面点云",
+            ),
+            use_container_width=True,
+        )
+
+        if plane_sizes is not None and len(plane_sizes) > 0:
+            st.caption(
+                "各平面点数: " + np.array2string(np.asarray(plane_sizes), separator=", ")
+            )
+            preview_count = min(5, len(plane_models))
+            preview_models = np.asarray(plane_models[:preview_count], dtype=float)
+            st.caption(
+                "前几个平面模型 [a, b, c, d]:\n"
+                + np.array2string(
+                    preview_models,
+                    formatter={"float_kind": lambda x: f"{x: .6f}"},
+                )
+            )
+
+        st.markdown("**更新当前点云**")
+        apply_target = st.radio(
+            "选择要应用的结果",
+            ["提取出的所有平面点", "剩余非平面点"],
+            key="multi_plane_apply_target",
+            horizontal=True,
+        )
+
+        if st.button(
+            "应用多平面分割结果到当前点云",
+            use_container_width=True,
+            key="btn_apply_multi_plane_fit",
+        ):
+            select = "planes" if apply_target == "提取出的所有平面点" else "remaining"
+            target_cloud = result_cloud if select == "planes" else remaining_cloud
+            target_title = (
+                "RANSAC 多平面分割（更新为所有平面点）"
+                if select == "planes"
+                else "RANSAC 多平面分割（更新为剩余非平面点）"
+            )
+            target_message = (
+                "已将提取出的所有平面点应用到当前点云。"
+                if select == "planes"
+                else "已将剩余非平面点应用到当前点云。"
+            )
+            _apply_cloud_to_current(
+                cloud=target_cloud,
+                op="run_multi_plane_segmentation",
+                title=target_title,
+                params={
+                    "distance_threshold": float(distance_threshold),
+                    "ransac_n": int(ransac_n),
+                    "num_iterations": int(num_iterations),
+                    "min_plane_points": int(min_plane_points),
+                    "max_planes": int(max_planes),
+                    "random_seed": int(random_seed),
+                    "select": select,
+                },
+                success_message=target_message,
+            )
 
 
 def _render_sphere_fit_module() -> None:
@@ -128,13 +320,8 @@ def _render_sphere_fit_module() -> None:
         step=50,
     )
     min_inliers = st.number_input("最小内点数", min_value=4, max_value=200000000, value=200)
-    apply_to_current = st.checkbox(
-        "拟合后将球内点更新为当前点云",
-        value=False,
-        key="sphere_apply_to_current",
-    )
 
-    if st.button("运行球体拟合", use_container_width=True, key="btn_run_sphere_fit"):
+    if st.button("计算球体拟合", use_container_width=True, key="btn_run_sphere_fit"):
         try:
             result = run_sphere_segmentation(
                 source_current,
@@ -156,23 +343,6 @@ def _render_sphere_fit_module() -> None:
                 f"radius={result.radius:.5f}, inlier_ratio={result.inlier_ratio * 100:.2f}%"
             )
 
-            if apply_to_current:
-                st.session_state.source_current = clone_point_cloud(result.inlier_cloud)
-                clear_analysis_state()
-                clear_registration_state()
-                record_workflow_step(
-                    category="source",
-                    op="run_sphere_segmentation",
-                    title="球体拟合（更新为球内点）",
-                    params={
-                        "distance_threshold": float(distance_threshold),
-                        "num_iterations": int(num_iterations),
-                        "min_inliers": int(min_inliers),
-                        "select": "inlier",
-                    },
-                )
-                st.rerun()
-
     inlier_cloud = st.session_state.sphere_inlier_cloud
     center = st.session_state.sphere_center
     radius = st.session_state.sphere_radius
@@ -188,14 +358,32 @@ def _render_sphere_fit_module() -> None:
             use_container_width=True,
         )
 
+        st.markdown("**更新当前点云**")
+        if st.button("应用球内点到当前点云", use_container_width=True, key="btn_apply_sphere_fit"):
+            _apply_cloud_to_current(
+                cloud=inlier_cloud,
+                op="run_sphere_segmentation",
+                title="球体拟合（更新为球内点）",
+                params={
+                    "distance_threshold": float(distance_threshold),
+                    "num_iterations": int(num_iterations),
+                    "min_inliers": int(min_inliers),
+                    "select": "inlier",
+                },
+                success_message="已将球内点应用到当前点云。",
+            )
+
 
 def render_fitting_tab() -> None:
     st.subheader("点云拟合")
 
-    plane_tab, sphere_tab = st.tabs(["平面拟合", "球体拟合"])
+    plane_tab, multi_plane_tab, sphere_tab = st.tabs(["平面拟合", "多平面分割", "球体拟合"])
 
     with plane_tab:
         _render_plane_fit_module()
+
+    with multi_plane_tab:
+        _render_multi_plane_fit_module()
 
     with sphere_tab:
         _render_sphere_fit_module()

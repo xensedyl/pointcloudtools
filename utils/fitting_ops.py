@@ -2,6 +2,7 @@
 
 提供功能：
 - 平面拟合：基于 RANSAC 的平面分割，输出平面方程 (ax+by+cz+d=0) 及内点/外点
+- 多平面分割：基于 RANSAC 反复提取多个平面，输出每个平面及剩余点云
 - 球体拟合：基于 RANSAC 的球面检测，输出球心、半径及内点/外点
 """
 from __future__ import annotations
@@ -29,6 +30,17 @@ class SphereFitResult:
     inlier_ratio: float
     inlier_cloud: o3d.geometry.PointCloud
     outlier_cloud: o3d.geometry.PointCloud
+
+
+@dataclass(slots=True)
+class MultiPlaneSegmentationResult:
+    plane_models: list[np.ndarray]
+    plane_clouds: list[o3d.geometry.PointCloud]
+    merged_plane_cloud: o3d.geometry.PointCloud
+    remaining_cloud: o3d.geometry.PointCloud
+    plane_sizes: np.ndarray
+    extracted_point_count: int
+    remaining_point_count: int
 
 
 # ---------------------------------------------------------------------------
@@ -71,6 +83,103 @@ def run_plane_segmentation(
         inlier_ratio=inlier_ratio,
         inlier_cloud=inlier_cloud,
         outlier_cloud=outlier_cloud,
+    )
+
+
+def _merge_point_clouds(
+    clouds: list[o3d.geometry.PointCloud],
+) -> o3d.geometry.PointCloud:
+    merged = o3d.geometry.PointCloud()
+    if not clouds:
+        return merged
+
+    points_list: list[np.ndarray] = []
+    colors_list: list[np.ndarray] = []
+    normals_list: list[np.ndarray] = []
+    has_colors = all(cloud.has_colors() for cloud in clouds)
+    has_normals = all(cloud.has_normals() for cloud in clouds)
+
+    for cloud in clouds:
+        points = np.asarray(cloud.points, dtype=np.float64)
+        if points.size == 0:
+            continue
+        points_list.append(points)
+        if has_colors:
+            colors_list.append(np.asarray(cloud.colors, dtype=np.float64))
+        if has_normals:
+            normals_list.append(np.asarray(cloud.normals, dtype=np.float64))
+
+    if not points_list:
+        return merged
+
+    merged.points = o3d.utility.Vector3dVector(np.vstack(points_list))
+    if has_colors and colors_list:
+        merged.colors = o3d.utility.Vector3dVector(np.vstack(colors_list))
+    if has_normals and normals_list:
+        merged.normals = o3d.utility.Vector3dVector(np.vstack(normals_list))
+    return merged
+
+
+def run_multi_plane_segmentation(
+    point_cloud: o3d.geometry.PointCloud,
+    distance_threshold: float,
+    ransac_n: int,
+    num_iterations: int,
+    min_plane_points: int,
+    max_planes: int,
+    random_seed: int = 42,
+) -> MultiPlaneSegmentationResult:
+    if point_cloud.is_empty():
+        raise ValueError("Point cloud is empty.")
+    if distance_threshold <= 0:
+        raise ValueError("distance_threshold must be > 0")
+    if ransac_n < 3:
+        raise ValueError("ransac_n must be >= 3")
+    if num_iterations < 1:
+        raise ValueError("num_iterations must be >= 1")
+    if min_plane_points < ransac_n:
+        raise ValueError("min_plane_points must be >= ransac_n")
+    if max_planes < 1:
+        raise ValueError("max_planes must be >= 1")
+
+    remaining_cloud = o3d.geometry.PointCloud(point_cloud)
+    plane_models: list[np.ndarray] = []
+    plane_clouds: list[o3d.geometry.PointCloud] = []
+    plane_sizes: list[int] = []
+    rng = np.random.default_rng(random_seed)
+
+    while len(remaining_cloud.points) >= min_plane_points and len(plane_models) < max_planes:
+        plane_model, inliers = remaining_cloud.segment_plane(
+            distance_threshold=distance_threshold,
+            ransac_n=ransac_n,
+            num_iterations=num_iterations,
+        )
+
+        if len(inliers) < min_plane_points:
+            break
+
+        plane_cloud = remaining_cloud.select_by_index(inliers)
+        color = rng.uniform(0.0, 1.0, size=3)
+        plane_cloud.paint_uniform_color(color.tolist())
+
+        plane_models.append(np.asarray(plane_model, dtype=float))
+        plane_clouds.append(plane_cloud)
+        plane_sizes.append(int(len(inliers)))
+        remaining_cloud = remaining_cloud.select_by_index(inliers, invert=True)
+
+    if not plane_clouds:
+        raise ValueError("No planes detected. Try increasing distance_threshold or lowering min_plane_points.")
+
+    merged_plane_cloud = _merge_point_clouds(plane_clouds)
+
+    return MultiPlaneSegmentationResult(
+        plane_models=plane_models,
+        plane_clouds=plane_clouds,
+        merged_plane_cloud=merged_plane_cloud,
+        remaining_cloud=remaining_cloud,
+        plane_sizes=np.asarray(plane_sizes, dtype=np.int32),
+        extracted_point_count=int(sum(plane_sizes)),
+        remaining_point_count=int(len(remaining_cloud.points)),
     )
 
 

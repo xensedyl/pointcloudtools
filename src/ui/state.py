@@ -46,6 +46,10 @@ def init_state() -> None:
         "plane_inlier_cloud": None,
         "plane_outlier_cloud": None,
         "plane_model": None,
+        "multi_plane_result_cloud": None,
+        "multi_plane_remaining_cloud": None,
+        "multi_plane_plane_models": None,
+        "multi_plane_plane_sizes": None,
         "sphere_inlier_cloud": None,
         "sphere_outlier_cloud": None,
         "sphere_center": None,
@@ -179,6 +183,10 @@ def clear_analysis_state() -> None:
     st.session_state.plane_inlier_cloud = None
     st.session_state.plane_outlier_cloud = None
     st.session_state.plane_model = None
+    st.session_state.multi_plane_result_cloud = None
+    st.session_state.multi_plane_remaining_cloud = None
+    st.session_state.multi_plane_plane_models = None
+    st.session_state.multi_plane_plane_sizes = None
     st.session_state.sphere_inlier_cloud = None
     st.session_state.sphere_outlier_cloud = None
     st.session_state.sphere_center = None

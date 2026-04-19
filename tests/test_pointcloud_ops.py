@@ -21,6 +21,7 @@ from utils.feature_ops import (
     run_surface_curvature,
 )
 from utils.io_utils import load_point_cloud_from_upload, point_cloud_to_bytes
+from utils.fitting_ops import run_multi_plane_segmentation, run_plane_segmentation, run_sphere_segmentation
 from utils.segmentation_ops import (
     run_dbscan_clustering,
     run_euclidean_clustering,
@@ -532,3 +533,68 @@ def test_segment_by_curvature_range_returns_subset() -> None:
     assert len(seg.selected_cloud.points) < len(cloud.points)
     assert 0.0 < seg.selected_ratio_total < 1.0
     assert 0.0 < seg.selected_ratio_valid <= 1.0
+
+
+def test_plane_segmentation_returns_inlier_subset() -> None:
+    cloud = _build_planar_cloud(grid_size=12, z_value=0.0)
+
+    result = run_plane_segmentation(
+        cloud,
+        distance_threshold=1e-6,
+        ransac_n=3,
+        num_iterations=100,
+    )
+
+    assert result.inlier_indices.shape[0] == len(cloud.points)
+    assert len(result.inlier_cloud.points) == len(cloud.points)
+    assert len(result.outlier_cloud.points) == 0
+    assert np.isclose(abs(result.plane_model[2]), 1.0, atol=1e-6)
+
+
+def test_multi_plane_segmentation_extracts_two_planes() -> None:
+    axis = np.linspace(-0.5, 0.5, 20)
+    xx, yy = np.meshgrid(axis, axis)
+    plane_a = np.column_stack([xx.reshape(-1), yy.reshape(-1), np.zeros(xx.size)])
+    plane_b = np.column_stack([xx.reshape(-1), yy.reshape(-1), np.full(xx.size, 1.0)])
+    noise = np.array([[2.0, 2.0, 2.0], [2.1, 2.0, 2.0], [2.0, 2.1, 2.0]], dtype=float)
+    cloud = _build_point_cloud(np.vstack([plane_a, plane_b, noise]))
+
+    result = run_multi_plane_segmentation(
+        cloud,
+        distance_threshold=1e-6,
+        ransac_n=3,
+        num_iterations=200,
+        min_plane_points=100,
+        max_planes=4,
+        random_seed=0,
+    )
+
+    assert len(result.plane_clouds) == 2
+    assert result.plane_sizes.shape == (2,)
+    assert np.all(result.plane_sizes == 400)
+    assert len(result.merged_plane_cloud.points) == 800
+    assert result.remaining_point_count == 3
+    assert len(result.remaining_cloud.points) == 3
+
+
+def test_sphere_segmentation_returns_inlier_subset() -> None:
+    phi = np.linspace(0.2, np.pi - 0.2, 12)
+    theta = np.linspace(0.0, 2.0 * np.pi, 24, endpoint=False)
+    pp, tt = np.meshgrid(phi, theta)
+    x = np.sin(pp) * np.cos(tt)
+    y = np.sin(pp) * np.sin(tt)
+    z = np.cos(pp)
+    sphere_points = np.column_stack([x.reshape(-1), y.reshape(-1), z.reshape(-1)])
+    cloud = _build_point_cloud(sphere_points.astype(float))
+
+    result = run_sphere_segmentation(
+        cloud,
+        distance_threshold=1e-4,
+        num_iterations=2000,
+        min_inliers=100,
+    )
+
+    assert len(result.inlier_cloud.points) == len(cloud.points)
+    assert len(result.outlier_cloud.points) == 0
+    assert np.allclose(result.center, [0.0, 0.0, 0.0], atol=1e-2)
+    assert np.isclose(result.radius, 1.0, atol=1e-2)
