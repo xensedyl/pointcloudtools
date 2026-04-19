@@ -5,10 +5,12 @@ import numpy as np
 import streamlit as st
 
 from utils import (
+    build_line_fit_figure,
     build_plane_fit_figure,
     build_point_cloud_figure,
     build_sphere_fit_figure,
     clone_point_cloud,
+    run_line_segmentation,
     run_multi_plane_segmentation,
     run_plane_segmentation,
     run_sphere_segmentation,
@@ -308,6 +310,117 @@ def _render_multi_plane_fit_module() -> None:
             )
 
 
+def _render_line_fit_module() -> None:
+    source_current = st.session_state.source_current
+    if source_current is None:
+        st.info("请先加载源点云。")
+        return
+
+    st.info(
+        "算法流程：每次随机选取两个点定义一条候选空间直线，计算所有点到该直线的距离，"
+        "距离小于阈值的点视为内点。重复多次后，选择内点数最多的结果作为最佳直线，"
+        "再用这些内点做一次方向精化。\n\n"
+        "理解方式：如果点云中存在细长、近似共线的结构，例如杆件、边线、轨迹或骨架，"
+        "这个方法可以把这条线从背景点里提取出来。距离阈值越大，越容易把附近散点一起纳入；"
+        "最小内点数越大，结果越偏向较长、较稳定的线结构。"
+    )
+
+    distance_threshold = st.number_input(
+        "直线距离阈值",
+        min_value=0.00000001,
+        max_value=1000.0,
+        value=0.01,
+        step=0.0005,
+        format=UI_FLOAT_FORMAT,
+        key="line_distance_threshold",
+    )
+    st.caption("直线距离阈值：点到候选直线的距离小于该值时，会被视为直线内点。")
+
+    num_iterations = st.number_input(
+        "直线迭代次数",
+        min_value=10,
+        max_value=200000000,
+        value=1000,
+        step=10,
+        key="line_num_iterations",
+    )
+    st.caption("直线迭代次数：RANSAC 随机采样两点并评估候选直线的最大次数。")
+
+    min_inliers = st.number_input(
+        "最小直线内点数",
+        min_value=2,
+        max_value=200000000,
+        value=50,
+        step=1,
+        key="line_min_inliers",
+    )
+    st.caption("最小直线内点数：小于该点数时，不认为当前点云中检测到了稳定直线。")
+
+    random_seed = st.number_input(
+        "直线随机种子",
+        min_value=0,
+        max_value=2147483647,
+        value=42,
+        key="line_random_seed",
+    )
+    st.caption("直线随机种子：控制随机采样两点的顺序，固定后结果可复现。")
+
+    if st.button("计算空间直线拟合", use_container_width=True, key="btn_run_line_fit"):
+        try:
+            result = run_line_segmentation(
+                source_current,
+                distance_threshold=float(distance_threshold),
+                num_iterations=int(num_iterations),
+                min_inliers=int(min_inliers),
+                random_seed=int(random_seed),
+            )
+        except ValueError as exc:
+            st.error(f"空间直线拟合失败: {exc}")
+        else:
+            st.session_state.line_direction = result.direction
+            st.session_state.line_point = result.point_on_line
+            st.session_state.line_inlier_cloud = result.inlier_cloud
+            st.session_state.line_outlier_cloud = result.outlier_cloud
+
+            dx, dy, dz = result.direction.tolist()
+            px, py, pz = result.point_on_line.tolist()
+            st.success(
+                f"空间直线拟合完成: direction=({dx:.5f}, {dy:.5f}, {dz:.5f}), "
+                f"point=({px:.5f}, {py:.5f}, {pz:.5f}), inlier_ratio={result.inlier_ratio * 100:.2f}%"
+            )
+
+    inlier_cloud = st.session_state.line_inlier_cloud
+    direction = st.session_state.line_direction
+    point_on_line = st.session_state.line_point
+    if inlier_cloud is not None and direction is not None and point_on_line is not None:
+        st.plotly_chart(
+            build_line_fit_figure(
+                source_cloud=source_current,
+                inlier_cloud=inlier_cloud,
+                point_on_line=np.asarray(point_on_line, dtype=float),
+                direction=np.asarray(direction, dtype=float),
+                title="空间直线拟合结果（红色点=直线内点，橙色线=拟合直线）",
+            ),
+            use_container_width=True,
+        )
+
+        st.markdown("**更新当前点云**")
+        if st.button("应用直线内点到当前点云", use_container_width=True, key="btn_apply_line_fit"):
+            _apply_cloud_to_current(
+                cloud=inlier_cloud,
+                op="run_line_segmentation",
+                title="空间直线拟合（更新为直线内点）",
+                params={
+                    "distance_threshold": float(distance_threshold),
+                    "num_iterations": int(num_iterations),
+                    "min_inliers": int(min_inliers),
+                    "random_seed": int(random_seed),
+                    "select": "inlier",
+                },
+                success_message="已将直线内点应用到当前点云。",
+            )
+
+
 def _render_sphere_fit_module() -> None:
     source_current = st.session_state.source_current
     if source_current is None:
@@ -390,13 +503,18 @@ def _render_sphere_fit_module() -> None:
 def render_fitting_tab() -> None:
     st.subheader("点云拟合")
 
-    plane_tab, multi_plane_tab, sphere_tab = st.tabs(["平面拟合", "多平面分割", "球体拟合"])
+    plane_tab, multi_plane_tab, line_tab, sphere_tab = st.tabs(
+        ["平面拟合", "多平面分割", "空间直线拟合", "球体拟合"]
+    )
 
     with plane_tab:
         _render_plane_fit_module()
 
     with multi_plane_tab:
         _render_multi_plane_fit_module()
+
+    with line_tab:
+        _render_line_fit_module()
 
     with sphere_tab:
         _render_sphere_fit_module()

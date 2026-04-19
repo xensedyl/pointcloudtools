@@ -55,9 +55,11 @@ from .segmentation_ops import (
     segment_by_curvature_range,
 )
 from .fitting_ops import (
+    LineFitResult,
     MultiPlaneSegmentationResult,
     PlaneFitResult,
     SphereFitResult,
+    run_line_segmentation,
     run_multi_plane_segmentation,
     run_plane_segmentation,
     run_sphere_segmentation,
@@ -65,6 +67,7 @@ from .fitting_ops import (
 from .viz_utils import (
     build_bounding_box_figure,
     build_convex_hull_figure,
+    build_line_fit_figure,
     build_mesh_keypoints_figure,
     build_normal_figure,
     build_plane_fit_figure,
@@ -84,6 +87,7 @@ __all__ = [
     "CurvatureSegmentationResult",
     "EuclideanClusterResult",
     "KMeansResult",
+    "LineFitResult",
     "NormalEstimationResult",
     "MultiPlaneSegmentationResult",
     "PlaneFitResult",
@@ -103,6 +107,7 @@ __all__ = [
     "apply_uniform_downsample",
     "apply_voxel_downsample",
     "build_convex_hull_figure",
+    "build_line_fit_figure",
     "build_bounding_box_figure",
     "build_mesh_keypoints_figure",
     "build_normal_figure",
@@ -126,6 +131,7 @@ __all__ = [
     "run_normal_estimation",
     "run_global_registration",
     "run_icp_registration",
+    "run_line_segmentation",
     "run_multi_plane_segmentation",
     "run_plane_segmentation",
     "run_surface_curvature",

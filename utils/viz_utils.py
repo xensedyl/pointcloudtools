@@ -4,6 +4,7 @@
 - 通用点云 3D 散点图
 - 配准结果双点云对比图（Source / Target）
 - 平面拟合结果可视化（点云 + 半透明拟合平面）
+- 空间直线拟合结果可视化（点云 + 拟合直线）
 - 球体拟合结果可视化（点云 + 半透明拟合球面）
 
 所有函数均支持可选降采样（默认不降采样）。
@@ -673,6 +674,75 @@ def build_sphere_fit_figure(
             name="Sphere",
         )
     )
+
+    fig.update_layout(
+        title=title,
+        template="plotly_white",
+        scene=_build_scene(source_points),
+        margin={"l": 0, "r": 0, "t": 45, "b": 0},
+        legend={"orientation": "h", "yanchor": "bottom", "y": 1.02, "xanchor": "right", "x": 1},
+    )
+    return fig
+
+
+def build_line_fit_figure(
+    source_cloud: o3d.geometry.PointCloud,
+    inlier_cloud: o3d.geometry.PointCloud,
+    point_on_line: np.ndarray,
+    direction: np.ndarray,
+    title: str,
+    max_points: int | None = DEFAULT_MAX_POINTS,
+) -> go.Figure:
+    source_points, _ = _extract_points_and_colors(
+        point_cloud=source_cloud,
+        max_points=max_points,
+        fallback_color=(0.72, 0.72, 0.72),
+    )
+    inlier_points, _ = _extract_points_and_colors(
+        point_cloud=inlier_cloud,
+        max_points=max_points,
+        fallback_color=(0.95, 0.2, 0.2),
+    )
+
+    fig = go.Figure()
+    fig.add_trace(
+        go.Scatter3d(
+            x=source_points[:, 0],
+            y=source_points[:, 1],
+            z=source_points[:, 2],
+            mode="markers",
+            marker={"size": max(1.0, DEFAULT_MARKER_SIZE - 0.2), "opacity": 0.35, "color": "rgb(170,170,170)"},
+            name="All Points",
+        )
+    )
+    fig.add_trace(
+        go.Scatter3d(
+            x=inlier_points[:, 0],
+            y=inlier_points[:, 1],
+            z=inlier_points[:, 2],
+            mode="markers",
+            marker={"size": DEFAULT_MARKER_SIZE, "opacity": 0.9, "color": "rgb(220,60,60)"},
+            name="Line Inliers",
+        )
+    )
+
+    if source_points.shape[0] > 0:
+        bounds_min = np.min(source_points, axis=0)
+        bounds_max = np.max(source_points, axis=0)
+        line_extent = float(np.linalg.norm(bounds_max - bounds_min))
+        line_extent = max(line_extent, 1.0)
+        start = point_on_line - direction * line_extent
+        end = point_on_line + direction * line_extent
+        fig.add_trace(
+            go.Scatter3d(
+                x=[float(start[0]), float(end[0])],
+                y=[float(start[1]), float(end[1])],
+                z=[float(start[2]), float(end[2])],
+                mode="lines",
+                line={"width": 8, "color": "rgb(255,120,40)"},
+                name="Fitted Line",
+            )
+        )
 
     fig.update_layout(
         title=title,

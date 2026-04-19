@@ -48,6 +48,7 @@ from utils import (
     run_global_registration,
     run_icp_registration,
     run_kmeans_clustering,
+    run_line_segmentation,
     run_multi_plane_segmentation,
     run_normal_estimation,
     run_plane_segmentation,
@@ -235,6 +236,16 @@ def _emit_source_step(step: dict[str, Any]) -> list[str]:
             lines.append("    current = _multi_plane_result.remaining_cloud")
         else:
             lines.append("    current = _multi_plane_result.merged_plane_cloud")
+    elif op == "run_line_segmentation":
+        lines.append(
+            "    _line_result = run_line_segmentation("
+            "current, "
+            f"distance_threshold={_literal(params.get('distance_threshold'))}, "
+            f"num_iterations={_literal(params.get('num_iterations'))}, "
+            f"min_inliers={_literal(params.get('min_inliers'))}, "
+            f"random_seed={_literal(params.get('random_seed', 42))})"
+        )
+        lines.append("    current = _line_result.inlier_cloud")
     elif op == "run_sphere_segmentation":
         lines.append(
             "    _sphere_result = run_sphere_segmentation("

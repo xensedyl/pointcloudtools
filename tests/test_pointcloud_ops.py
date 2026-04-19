@@ -21,7 +21,12 @@ from utils.feature_ops import (
     run_surface_curvature,
 )
 from utils.io_utils import load_point_cloud_from_upload, point_cloud_to_bytes
-from utils.fitting_ops import run_multi_plane_segmentation, run_plane_segmentation, run_sphere_segmentation
+from utils.fitting_ops import (
+    run_line_segmentation,
+    run_multi_plane_segmentation,
+    run_plane_segmentation,
+    run_sphere_segmentation,
+)
 from utils.segmentation_ops import (
     run_dbscan_clustering,
     run_euclidean_clustering,
@@ -601,6 +606,37 @@ def test_multi_plane_segmentation_pyransac3d_method_extracts_two_planes() -> Non
     assert np.all(result.plane_sizes == 400)
     assert len(result.merged_plane_cloud.points) == 800
     assert result.remaining_point_count == 3
+
+
+def test_line_segmentation_returns_line_inlier_subset() -> None:
+    t = np.linspace(-1.0, 1.0, 120)
+    direction = np.asarray([1.0, 2.0, -0.5], dtype=float)
+    direction = direction / np.linalg.norm(direction)
+    point0 = np.asarray([0.3, -0.1, 0.6], dtype=float)
+    line_points = point0 + np.outer(t, direction)
+    noise = np.array(
+        [
+            [2.0, 2.0, 2.0],
+            [2.2, 2.0, 1.7],
+            [-1.8, 1.6, 2.1],
+            [1.7, -1.5, 1.9],
+        ],
+        dtype=float,
+    )
+    cloud = _build_point_cloud(np.vstack([line_points, noise]))
+
+    result = run_line_segmentation(
+        cloud,
+        distance_threshold=1e-6,
+        num_iterations=1000,
+        min_inliers=80,
+        random_seed=0,
+    )
+
+    assert len(result.inlier_cloud.points) == 120
+    assert len(result.outlier_cloud.points) == 4
+    assert result.inlier_indices.shape[0] == 120
+    assert np.isclose(abs(np.dot(result.direction, direction)), 1.0, atol=1e-6)
 
 
 def test_sphere_segmentation_returns_inlier_subset() -> None:

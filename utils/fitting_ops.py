@@ -3,6 +3,7 @@
 提供功能：
 - 平面拟合：基于 RANSAC 的平面分割，输出平面方程 (ax+by+cz+d=0) 及内点/外点
 - 多平面分割：基于 RANSAC 反复提取多个平面，输出每个平面及剩余点云
+- 空间直线拟合：基于 RANSAC 的 3D 直线检测，输出方向、过线点及内点/外点
 - 球体拟合：基于 RANSAC 的球面检测，输出球心、半径及内点/外点
 """
 from __future__ import annotations
@@ -31,6 +32,16 @@ class PlaneFitResult:
 class SphereFitResult:
     center: np.ndarray
     radius: float
+    inlier_indices: np.ndarray
+    inlier_ratio: float
+    inlier_cloud: o3d.geometry.PointCloud
+    outlier_cloud: o3d.geometry.PointCloud
+
+
+@dataclass(slots=True)
+class LineFitResult:
+    direction: np.ndarray
+    point_on_line: np.ndarray
     inlier_indices: np.ndarray
     inlier_ratio: float
     inlier_cloud: o3d.geometry.PointCloud
@@ -85,6 +96,111 @@ def run_plane_segmentation(
     return PlaneFitResult(
         plane_model=np.asarray(plane_model, dtype=float),
         inlier_indices=inlier_indices,
+        inlier_ratio=inlier_ratio,
+        inlier_cloud=inlier_cloud,
+        outlier_cloud=outlier_cloud,
+    )
+
+
+def _fit_line_from_two_points(points: np.ndarray) -> tuple[np.ndarray, np.ndarray] | None:
+    direction = points[1] - points[0]
+    norm = float(np.linalg.norm(direction))
+    if norm <= 1e-12:
+        return None
+    return direction / norm, points[0]
+
+
+def _point_to_line_distances(
+    points: np.ndarray,
+    point_on_line: np.ndarray,
+    direction: np.ndarray,
+) -> np.ndarray:
+    offsets = points - point_on_line
+    return np.linalg.norm(np.cross(offsets, direction), axis=1)
+
+
+def _refine_line_from_inliers(points: np.ndarray) -> tuple[np.ndarray, np.ndarray] | None:
+    if points.shape[0] < 2:
+        return None
+    centroid = np.mean(points, axis=0)
+    centered = points - centroid
+    try:
+        _, _, vh = np.linalg.svd(centered, full_matrices=False)
+    except np.linalg.LinAlgError:
+        return None
+    direction = vh[0]
+    norm = float(np.linalg.norm(direction))
+    if norm <= 1e-12:
+        return None
+    direction = direction / norm
+    return direction, centroid
+
+
+def run_line_segmentation(
+    point_cloud: o3d.geometry.PointCloud,
+    distance_threshold: float,
+    num_iterations: int,
+    min_inliers: int,
+    random_seed: int = 42,
+) -> LineFitResult:
+    if point_cloud.is_empty():
+        raise ValueError("Point cloud is empty.")
+    if distance_threshold <= 0:
+        raise ValueError("distance_threshold must be > 0")
+    if num_iterations < 1:
+        raise ValueError("num_iterations must be >= 1")
+    if min_inliers < 2:
+        raise ValueError("min_inliers must be >= 2")
+
+    points = np.asarray(point_cloud.points, dtype=np.float64)
+    num_points = points.shape[0]
+    if num_points < 2:
+        raise ValueError("At least 2 points are required for line fitting.")
+
+    rng = np.random.default_rng(random_seed)
+    best_direction: np.ndarray | None = None
+    best_point: np.ndarray | None = None
+    best_inliers = np.array([], dtype=np.int32)
+
+    for _ in range(num_iterations):
+        sample_indices = rng.choice(num_points, size=2, replace=False)
+        candidate = _fit_line_from_two_points(points[sample_indices])
+        if candidate is None:
+            continue
+
+        direction, point_on_line = candidate
+        distances = _point_to_line_distances(points, point_on_line, direction)
+        inliers = np.flatnonzero(distances <= distance_threshold).astype(np.int32)
+
+        if inliers.size > best_inliers.size:
+            best_direction = direction
+            best_point = point_on_line
+            best_inliers = inliers
+
+    if best_direction is None or best_point is None or best_inliers.size < min_inliers:
+        raise ValueError("No line detected. Try increasing distance_threshold or iterations.")
+
+    refined_candidate = _refine_line_from_inliers(points[best_inliers])
+    if refined_candidate is not None:
+        refined_direction, refined_point = refined_candidate
+        distances = _point_to_line_distances(points, refined_point, refined_direction)
+        refined_inliers = np.flatnonzero(distances <= distance_threshold).astype(np.int32)
+        if refined_inliers.size >= best_inliers.size:
+            best_direction = refined_direction
+            best_point = refined_point
+            best_inliers = refined_inliers
+
+    if best_inliers.size < min_inliers:
+        raise ValueError("Detected line has too few inliers. Lower min_inliers or tune threshold.")
+
+    inlier_cloud = point_cloud.select_by_index(best_inliers.tolist())
+    outlier_cloud = point_cloud.select_by_index(best_inliers.tolist(), invert=True)
+    inlier_ratio = float(best_inliers.size / max(1, num_points))
+
+    return LineFitResult(
+        direction=np.asarray(best_direction, dtype=float),
+        point_on_line=np.asarray(best_point, dtype=float),
+        inlier_indices=best_inliers,
         inlier_ratio=inlier_ratio,
         inlier_cloud=inlier_cloud,
         outlier_cloud=outlier_cloud,
