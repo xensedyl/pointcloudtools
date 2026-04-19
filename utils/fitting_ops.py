@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import warnings
 
 import numpy as np
 import open3d as o3d
@@ -290,13 +291,37 @@ def _fit_plane_pyransac3d(
     random_seed: int,
 ) -> tuple[np.ndarray, np.ndarray]:
     if pyrsc is not None:
-        plane = pyrsc.Plane()
-        best_eq, inliers = plane.fit(
-            points,
-            thresh=distance_threshold,
-            maxIteration=num_iterations,
-        )
-        return np.asarray(best_eq, dtype=float), np.asarray(inliers, dtype=np.int32)
+        try:
+            import random
+
+            random_state = random.getstate()
+            random.seed(int(random_seed))
+            with warnings.catch_warnings():
+                warnings.filterwarnings(
+                    "ignore",
+                    message="invalid value encountered in divide",
+                    category=RuntimeWarning,
+                )
+                plane = pyrsc.Plane()
+                best_eq, inliers = plane.fit(
+                    points,
+                    thresh=distance_threshold,
+                    maxIteration=num_iterations,
+                )
+        finally:
+            if "random_state" in locals():
+                random.setstate(random_state)
+
+        best_eq_array = np.asarray(best_eq, dtype=float)
+        inlier_array = np.asarray(inliers, dtype=np.int32)
+        if best_eq_array.shape != (4,) or not np.all(np.isfinite(best_eq_array)):
+            return _fit_plane_numpy_ransac(
+                points,
+                distance_threshold=distance_threshold,
+                num_iterations=num_iterations,
+                random_seed=random_seed,
+            )
+        return best_eq_array, inlier_array
 
     return _fit_plane_numpy_ransac(
         points,
