@@ -134,6 +134,17 @@ def _render_multi_plane_fit_module() -> None:
         "最小平面点数越大，保留下来的平面越偏向大结构；最大平面数量决定最多提取多少个平面。"
     )
 
+    method = st.selectbox(
+        "分割算法",
+        options=["open3d", "pyransac3d"],
+        format_func=lambda x: "Open3D 内置 RANSAC" if x == "open3d" else "PyRANSAC3D 风格 RANSAC",
+        key="multi_plane_method",
+    )
+    st.caption(
+        "分割算法：Open3D 内置 RANSAC 直接调用 `segment_plane()`；"
+        "PyRANSAC3D 风格 RANSAC 会先取出点坐标，再按 `Plane.fit(points, thresh, maxIteration)` 的思路计算平面和内点索引。"
+    )
+
     distance_threshold = st.number_input(
         "距离阈值",
         min_value=0.00000001,
@@ -203,6 +214,7 @@ def _render_multi_plane_fit_module() -> None:
                 min_plane_points=int(min_plane_points),
                 max_planes=int(max_planes),
                 random_seed=int(random_seed),
+                method=str(method),
             )
         except ValueError as exc:
             st.error(f"多平面分割失败: {exc}")
@@ -215,7 +227,7 @@ def _render_multi_plane_fit_module() -> None:
             st.session_state.multi_plane_plane_sizes = result.plane_sizes
 
             st.success(
-                f"多平面分割完成: 提取 {len(result.plane_clouds)} 个平面, "
+                f"多平面分割完成: 算法={method}, 提取 {len(result.plane_clouds)} 个平面, "
                 f"平面点数={result.extracted_point_count}, 剩余点数={result.remaining_point_count}"
             )
 
@@ -283,6 +295,7 @@ def _render_multi_plane_fit_module() -> None:
                 op="run_multi_plane_segmentation",
                 title=target_title,
                 params={
+                    "method": str(method),
                     "distance_threshold": float(distance_threshold),
                     "ransac_n": int(ransac_n),
                     "num_iterations": int(num_iterations),

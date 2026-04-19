@@ -12,6 +12,11 @@ from dataclasses import dataclass
 import numpy as np
 import open3d as o3d
 
+try:
+    import pyransac3d as pyrsc
+except ImportError:  # pragma: no cover - optional dependency
+    pyrsc = None
+
 
 @dataclass(slots=True)
 class PlaneFitResult:
@@ -120,6 +125,71 @@ def _merge_point_clouds(
     return merged
 
 
+def _fit_plane_from_three_points(points: np.ndarray) -> np.ndarray | None:
+    vec_a = points[1] - points[0]
+    vec_b = points[2] - points[0]
+    normal = np.cross(vec_a, vec_b)
+    norm = float(np.linalg.norm(normal))
+    if norm <= 1e-12:
+        return None
+
+    normal = normal / norm
+    d = -float(np.dot(normal, points[0]))
+    return np.asarray([normal[0], normal[1], normal[2], d], dtype=float)
+
+
+def _fit_plane_numpy_ransac(
+    points: np.ndarray,
+    distance_threshold: float,
+    num_iterations: int,
+    random_seed: int,
+) -> tuple[np.ndarray, np.ndarray]:
+    num_points = points.shape[0]
+    if num_points < 3:
+        return np.zeros(4, dtype=float), np.array([], dtype=np.int32)
+
+    rng = np.random.default_rng(random_seed)
+    best_plane = np.zeros(4, dtype=float)
+    best_inliers = np.array([], dtype=np.int32)
+
+    for _ in range(num_iterations):
+        sample_indices = rng.choice(num_points, size=3, replace=False)
+        plane_model = _fit_plane_from_three_points(points[sample_indices])
+        if plane_model is None:
+            continue
+
+        distances = np.abs(points @ plane_model[:3] + plane_model[3])
+        inliers = np.flatnonzero(distances <= distance_threshold).astype(np.int32)
+        if inliers.size > best_inliers.size:
+            best_plane = plane_model
+            best_inliers = inliers
+
+    return best_plane, best_inliers
+
+
+def _fit_plane_pyransac3d(
+    points: np.ndarray,
+    distance_threshold: float,
+    num_iterations: int,
+    random_seed: int,
+) -> tuple[np.ndarray, np.ndarray]:
+    if pyrsc is not None:
+        plane = pyrsc.Plane()
+        best_eq, inliers = plane.fit(
+            points,
+            thresh=distance_threshold,
+            maxIteration=num_iterations,
+        )
+        return np.asarray(best_eq, dtype=float), np.asarray(inliers, dtype=np.int32)
+
+    return _fit_plane_numpy_ransac(
+        points,
+        distance_threshold=distance_threshold,
+        num_iterations=num_iterations,
+        random_seed=random_seed,
+    )
+
+
 def run_multi_plane_segmentation(
     point_cloud: o3d.geometry.PointCloud,
     distance_threshold: float,
@@ -128,6 +198,7 @@ def run_multi_plane_segmentation(
     min_plane_points: int,
     max_planes: int,
     random_seed: int = 42,
+    method: str = "open3d",
 ) -> MultiPlaneSegmentationResult:
     if point_cloud.is_empty():
         raise ValueError("Point cloud is empty.")
@@ -141,6 +212,8 @@ def run_multi_plane_segmentation(
         raise ValueError("min_plane_points must be >= ransac_n")
     if max_planes < 1:
         raise ValueError("max_planes must be >= 1")
+    if method not in {"open3d", "pyransac3d"}:
+        raise ValueError("method must be 'open3d' or 'pyransac3d'")
 
     remaining_cloud = o3d.geometry.PointCloud(point_cloud)
     plane_models: list[np.ndarray] = []
@@ -149,23 +222,33 @@ def run_multi_plane_segmentation(
     rng = np.random.default_rng(random_seed)
 
     while len(remaining_cloud.points) >= min_plane_points and len(plane_models) < max_planes:
-        plane_model, inliers = remaining_cloud.segment_plane(
-            distance_threshold=distance_threshold,
-            ransac_n=ransac_n,
-            num_iterations=num_iterations,
-        )
+        if method == "open3d":
+            plane_model, inliers = remaining_cloud.segment_plane(
+                distance_threshold=distance_threshold,
+                ransac_n=ransac_n,
+                num_iterations=num_iterations,
+            )
+            inlier_indices = np.asarray(inliers, dtype=np.int32)
+        else:
+            points = np.asarray(remaining_cloud.points, dtype=np.float64)
+            plane_model, inlier_indices = _fit_plane_pyransac3d(
+                points,
+                distance_threshold=distance_threshold,
+                num_iterations=num_iterations,
+                random_seed=random_seed + len(plane_models),
+            )
 
-        if len(inliers) < min_plane_points:
+        if inlier_indices.size < min_plane_points:
             break
 
-        plane_cloud = remaining_cloud.select_by_index(inliers)
+        plane_cloud = remaining_cloud.select_by_index(inlier_indices.tolist())
         color = rng.uniform(0.0, 1.0, size=3)
         plane_cloud.paint_uniform_color(color.tolist())
 
         plane_models.append(np.asarray(plane_model, dtype=float))
         plane_clouds.append(plane_cloud)
-        plane_sizes.append(int(len(inliers)))
-        remaining_cloud = remaining_cloud.select_by_index(inliers, invert=True)
+        plane_sizes.append(int(inlier_indices.size))
+        remaining_cloud = remaining_cloud.select_by_index(inlier_indices.tolist(), invert=True)
 
     if not plane_clouds:
         raise ValueError("No planes detected. Try increasing distance_threshold or lowering min_plane_points.")

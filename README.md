@@ -56,6 +56,14 @@ pip install -e ".[dev]"
 > | 开发依赖 | `pytest`, `ruff`, `mypy` |
 >
 > `-e`（editable）表示以开发模式安装，源码修改后无需重新安装即可生效。
+>
+> 如需在“点云拟合 -> 多平面分割”中使用 `PyRANSAC3D` 风格算法，可额外安装：
+>
+> ```bash
+> pip install pyransac3d
+> ```
+>
+> 未安装时，界面中的该算法选项会自动回退到项目内置的兼容实现。
 
 ## 启动 UI
 

@@ -577,6 +577,32 @@ def test_multi_plane_segmentation_extracts_two_planes() -> None:
     assert len(result.remaining_cloud.points) == 3
 
 
+def test_multi_plane_segmentation_pyransac3d_method_extracts_two_planes() -> None:
+    axis = np.linspace(-0.5, 0.5, 20)
+    xx, yy = np.meshgrid(axis, axis)
+    plane_a = np.column_stack([xx.reshape(-1), yy.reshape(-1), np.zeros(xx.size)])
+    plane_b = np.column_stack([xx.reshape(-1), yy.reshape(-1), np.full(xx.size, 1.0)])
+    noise = np.array([[2.0, 2.0, 2.0], [2.1, 2.0, 2.0], [2.0, 2.1, 2.0]], dtype=float)
+    cloud = _build_point_cloud(np.vstack([plane_a, plane_b, noise]))
+
+    result = run_multi_plane_segmentation(
+        cloud,
+        method="pyransac3d",
+        distance_threshold=1e-6,
+        ransac_n=3,
+        num_iterations=300,
+        min_plane_points=100,
+        max_planes=4,
+        random_seed=0,
+    )
+
+    assert len(result.plane_clouds) == 2
+    assert result.plane_sizes.shape == (2,)
+    assert np.all(result.plane_sizes == 400)
+    assert len(result.merged_plane_cloud.points) == 800
+    assert result.remaining_point_count == 3
+
+
 def test_sphere_segmentation_returns_inlier_subset() -> None:
     phi = np.linspace(0.2, np.pi - 0.2, 12)
     theta = np.linspace(0.0, 2.0 * np.pi, 24, endpoint=False)

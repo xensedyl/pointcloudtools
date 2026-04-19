@@ -223,6 +223,7 @@ def _emit_source_step(step: dict[str, Any]) -> list[str]:
         lines.append(
             "    _multi_plane_result = run_multi_plane_segmentation("
             "current, "
+            f"method={_literal(params.get('method', 'open3d'))}, "
             f"distance_threshold={_literal(params.get('distance_threshold'))}, "
             f"ransac_n={_literal(params.get('ransac_n'))}, "
             f"num_iterations={_literal(params.get('num_iterations'))}, "
