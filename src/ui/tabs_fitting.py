@@ -1,4 +1,4 @@
-"""Plane and sphere fitting tabs."""
+"""Point-cloud fitting tab (plane and sphere)."""
 from __future__ import annotations
 
 import numpy as np
@@ -20,13 +20,13 @@ from .state import (
 )
 
 
-def render_plane_fit_tab() -> None:
-    st.subheader("拟合平面（RANSAC）")
-
+def _render_plane_fit_module() -> None:
     source_current = st.session_state.source_current
     if source_current is None:
         st.info("请先加载源点云。")
         return
+
+    st.caption("使用 RANSAC 拟合点云中的主平面，并区分平面内点与外点。")
 
     distance_threshold = st.number_input(
         "距离阈值",
@@ -51,7 +51,7 @@ def render_plane_fit_tab() -> None:
         key="plane_apply_to_current",
     )
 
-    if st.button("运行平面拟合", use_container_width=True):
+    if st.button("运行平面拟合", use_container_width=True, key="btn_run_plane_fit"):
         try:
             result = run_plane_segmentation(
                 source_current,
@@ -87,7 +87,7 @@ def render_plane_fit_tab() -> None:
                         "select": "inlier",
                     },
                 )
-                st.success("已将平面内点应用到当前点云。")
+                st.rerun()
 
     inlier_cloud = st.session_state.plane_inlier_cloud
     plane_model = st.session_state.plane_model
@@ -103,13 +103,13 @@ def render_plane_fit_tab() -> None:
         )
 
 
-def render_sphere_fit_tab() -> None:
-    st.subheader("拟合球体（RANSAC）")
-
+def _render_sphere_fit_module() -> None:
     source_current = st.session_state.source_current
     if source_current is None:
         st.info("请先加载源点云。")
         return
+
+    st.caption("使用 RANSAC 拟合点云中的球体，并区分球内点与外点。")
 
     distance_threshold = st.number_input(
         "球拟合距离阈值",
@@ -134,7 +134,7 @@ def render_sphere_fit_tab() -> None:
         key="sphere_apply_to_current",
     )
 
-    if st.button("运行球体拟合", use_container_width=True):
+    if st.button("运行球体拟合", use_container_width=True, key="btn_run_sphere_fit"):
         try:
             result = run_sphere_segmentation(
                 source_current,
@@ -171,7 +171,7 @@ def render_sphere_fit_tab() -> None:
                         "select": "inlier",
                     },
                 )
-                st.success("已将球内点应用到当前点云。")
+                st.rerun()
 
     inlier_cloud = st.session_state.sphere_inlier_cloud
     center = st.session_state.sphere_center
@@ -187,3 +187,23 @@ def render_sphere_fit_tab() -> None:
             ),
             use_container_width=True,
         )
+
+
+def render_fitting_tab() -> None:
+    st.subheader("点云拟合")
+
+    plane_tab, sphere_tab = st.tabs(["平面拟合", "球体拟合"])
+
+    with plane_tab:
+        _render_plane_fit_module()
+
+    with sphere_tab:
+        _render_sphere_fit_module()
+
+
+def render_plane_fit_tab() -> None:
+    render_fitting_tab()
+
+
+def render_sphere_fit_tab() -> None:
+    render_fitting_tab()

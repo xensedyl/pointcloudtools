@@ -82,6 +82,7 @@ def _apply_normals_to_current(
         },
     )
     st.success("已将法线写入当前点云。")
+    st.rerun()
 
 
 def _sync_max_neighbors_state(state_key: str, min_neighbors: int, default_value: int = 30) -> int:
@@ -432,6 +433,7 @@ def _render_curvature_module(source_current: o3d.geometry.PointCloud) -> None:
                     },
                 )
                 st.success("已将曲率分割选中结果应用到当前点云。")
+                st.rerun()
 
     segmented_cloud = st.session_state.curvature_segmented_cloud
     if segmented_cloud is not None:
@@ -552,6 +554,7 @@ def _render_convex_hull_module(source_current: o3d.geometry.PointCloud) -> None:
                 params={},
             )
             st.success("已将凸包顶点应用到当前点云。")
+            st.rerun()
         elif apply_mode == "去除凸包顶点后的点云":
             st.session_state.source_current = clone_point_cloud(hull_removed_cloud)
             clear_analysis_state()
@@ -563,6 +566,7 @@ def _render_convex_hull_module(source_current: o3d.geometry.PointCloud) -> None:
                 params={},
             )
             st.success("已将去除凸包顶点后的点云应用到当前点云。")
+            st.rerun()
         else:
             if len(hull_interior_cloud.points) == 0:
                 st.warning("当前点云没有可保留的内部点。")
@@ -577,6 +581,7 @@ def _render_convex_hull_module(source_current: o3d.geometry.PointCloud) -> None:
                     params={},
                 )
                 st.success("已将凸包内部点应用到当前点云。")
+                st.rerun()
 
 
 def _render_bounding_box_module(source_current: o3d.geometry.PointCloud) -> None:
@@ -824,6 +829,7 @@ def _render_iss_module(source_current: o3d.geometry.PointCloud) -> None:
             },
         )
         st.success("已将 ISS 关键点应用到当前点云。")
+        st.rerun()
 
 
 def _render_normal_angle_keypoint_module(source_current: o3d.geometry.PointCloud) -> None:
@@ -937,6 +943,7 @@ def _render_normal_angle_keypoint_module(source_current: o3d.geometry.PointCloud
             },
         )
         st.success("已将法向量夹角特征点应用到当前点云。")
+        st.rerun()
 
 
 def render_feature_tab() -> None:

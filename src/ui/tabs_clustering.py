@@ -111,6 +111,7 @@ def render_cluster_tab() -> None:
                             },
                         )
                         st.success("已将 DBSCAN 有效簇点应用到当前点云。")
+                        st.rerun()
 
     elif method_key == "KMeans":
         st.caption(
@@ -196,6 +197,7 @@ def render_cluster_tab() -> None:
                             },
                         )
                         st.success("已将 KMeans 聚类结果应用到当前点云。")
+                        st.rerun()
 
     elif method_key == "Euclidean":
         st.caption(
@@ -281,6 +283,7 @@ def render_cluster_tab() -> None:
                             },
                         )
                         st.success("已将欧式聚类有效簇点应用到当前点云。")
+                        st.rerun()
 
     else:
         st.caption(
@@ -382,6 +385,7 @@ def render_cluster_tab() -> None:
                             },
                         )
                         st.success("已将快速欧式聚类有效簇点应用到当前点云。")
+                        st.rerun()
 
     if st.session_state.source_clustered is not None:
         st.plotly_chart(

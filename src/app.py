@@ -10,9 +10,8 @@ from src.ui.tabs import (
     render_export_tab,
     render_feature_tab,
     render_filter_tab,
-    render_plane_fit_tab,
+    render_fitting_tab,
     render_registration_tab,
-    render_sphere_fit_tab,
 )
 from src.ui.views import render_overview, render_sidebar
 
@@ -20,9 +19,7 @@ from src.ui.views import render_overview, render_sidebar
 def main() -> None:
     st.set_page_config(page_title="PointCloudTools", layout="wide")
     st.title("PointCloudTools · 点云处理 UI")
-    st.caption(
-        "滤波 / 下采样 / 裁剪 / 平面拟合 / 球体拟合 / 点云特征 / 聚类 / 粗配准 + ICP"
-    )
+    st.caption("滤波 / 下采样 / 裁剪 / 点云拟合 / 点云特征 / 聚类 / 粗配准 + ICP")
 
     init_state()
     render_sidebar()
@@ -32,8 +29,7 @@ def main() -> None:
         tab_filter,
         tab_downsample,
         tab_crop,
-        tab_plane,
-        tab_sphere,
+        tab_fitting,
         tab_feature,
         tab_cluster,
         tab_registration,
@@ -43,8 +39,7 @@ def main() -> None:
         "滤波",
         "下采样",
         "裁剪",
-        "平面拟合",
-        "球体拟合",
+        "点云拟合",
         "点云特征",
         "聚类",
         "配准",
@@ -60,11 +55,8 @@ def main() -> None:
     with tab_crop:
         render_crop_tab()
 
-    with tab_plane:
-        render_plane_fit_tab()
-
-    with tab_sphere:
-        render_sphere_fit_tab()
+    with tab_fitting:
+        render_fitting_tab()
 
     with tab_feature:
         render_feature_tab()
