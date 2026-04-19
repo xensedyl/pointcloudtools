@@ -6,6 +6,7 @@ import streamlit as st
 
 from utils import (
     apply_axis_aligned_crop,
+    apply_curvature_aware_downsample,
     apply_pass_through_filter,
     apply_random_downsample,
     apply_radius_filter,
@@ -135,7 +136,7 @@ def render_downsample_tab() -> None:
     st.subheader("下采样")
     method = st.selectbox(
         "下采样方式",
-        options=["体素下采样", "均匀下采样", "随机下采样"],
+        options=["体素下采样", "均匀下采样", "随机下采样", "曲率感知下采样"],
         key="downsample_method",
     )
 
@@ -176,7 +177,7 @@ def render_downsample_tab() -> None:
                 },
             )
 
-    else:
+    elif method == "随机下采样":
         ratio = st.number_input("保留比例", min_value=0.000001, max_value=1.0, value=0.5, step=0.01)
         if st.button("应用随机下采样", use_container_width=True):
             result_clouds = apply_operation(
@@ -187,6 +188,55 @@ def render_downsample_tab() -> None:
                     "op": "apply_random_downsample",
                     "title": "随机下采样",
                     "params": {"sampling_ratio": float(ratio)},
+                },
+            )
+
+    else:
+        st.caption("原理：先根据邻域法向量夹角均值区分高曲率和低曲率区域，再对高曲率区域保留更多点。")
+        knn_num = st.number_input("K 近邻个数", min_value=3, max_value=1000000, value=10, step=1)
+        angle_threshold_deg = st.number_input(
+            "曲率划分阈值（度）",
+            min_value=0.0,
+            max_value=180.0,
+            value=30.0,
+            step=1.0,
+            format=UI_FLOAT_FORMAT,
+        )
+        high_curvature_every_k = st.number_input(
+            "高曲率区域每 k 点保留 1 点",
+            min_value=1,
+            max_value=1000000,
+            value=5,
+            step=1,
+        )
+        low_curvature_every_k = st.number_input(
+            "低曲率区域每 k 点保留 1 点",
+            min_value=1,
+            max_value=1000000,
+            value=10,
+            step=1,
+        )
+        st.caption("建议：高曲率区域的 k 应不大于低曲率区域的 k，这样特征区域会保留更多点。")
+        if st.button("应用曲率感知下采样", use_container_width=True):
+            result_clouds = apply_operation(
+                "曲率感知下采样",
+                lambda cloud: apply_curvature_aware_downsample(
+                    cloud,
+                    knn_num=int(knn_num),
+                    angle_threshold_deg=float(angle_threshold_deg),
+                    high_curvature_every_k=int(high_curvature_every_k),
+                    low_curvature_every_k=int(low_curvature_every_k),
+                ),
+                workflow_step={
+                    "category": "source",
+                    "op": "apply_curvature_aware_downsample",
+                    "title": "曲率感知下采样",
+                    "params": {
+                        "knn_num": int(knn_num),
+                        "angle_threshold_deg": float(angle_threshold_deg),
+                        "high_curvature_every_k": int(high_curvature_every_k),
+                        "low_curvature_every_k": int(low_curvature_every_k),
+                    },
                 },
             )
 

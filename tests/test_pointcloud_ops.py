@@ -3,7 +3,11 @@ from __future__ import annotations
 import numpy as np
 import open3d as o3d
 
-from utils.filter_ops import apply_pass_through_filter, apply_voxel_downsample
+from utils.filter_ops import (
+    apply_curvature_aware_downsample,
+    apply_pass_through_filter,
+    apply_voxel_downsample,
+)
 from utils.feature_ops import (
     run_bounding_boxes,
     run_convex_hull,
@@ -82,6 +86,32 @@ def test_voxel_downsample_not_increasing_points() -> None:
     downsampled = apply_voxel_downsample(cloud, voxel_size=0.2)
 
     assert len(downsampled.points) <= len(cloud.points)
+
+
+def test_curvature_aware_downsample_not_increasing_points() -> None:
+    planes = []
+    axis = np.linspace(-1.0, 1.0, 15)
+    yy, zz = np.meshgrid(axis, axis)
+    xx_a = np.full_like(yy, -1.0, dtype=float)
+    xx_b = np.full_like(yy, 1.0, dtype=float)
+    planes.append(np.column_stack([xx_a.reshape(-1), yy.reshape(-1), zz.reshape(-1)]))
+    planes.append(np.column_stack([xx_b.reshape(-1), yy.reshape(-1), zz.reshape(-1)]))
+    xx, yy = np.meshgrid(axis, axis)
+    zz_a = np.full_like(xx, -1.0, dtype=float)
+    zz_b = np.full_like(xx, 1.0, dtype=float)
+    planes.append(np.column_stack([xx.reshape(-1), yy.reshape(-1), zz_a.reshape(-1)]))
+    planes.append(np.column_stack([xx.reshape(-1), yy.reshape(-1), zz_b.reshape(-1)]))
+    cloud = _build_point_cloud(np.vstack(planes))
+
+    downsampled = apply_curvature_aware_downsample(
+        cloud,
+        knn_num=10,
+        angle_threshold_deg=30.0,
+        high_curvature_every_k=2,
+        low_curvature_every_k=4,
+    )
+
+    assert 0 < len(downsampled.points) <= len(cloud.points)
 
 
 def test_load_point_cloud_from_upload_supports_pcd() -> None:

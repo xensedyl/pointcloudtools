@@ -165,3 +165,99 @@ def apply_random_downsample(
         raise ValueError("Random downsampling produced an empty cloud. Increase ratio.")
 
     return downsampled
+
+
+def _vector_angles_deg(reference: np.ndarray, neighbors: np.ndarray) -> np.ndarray:
+    reference_norm = float(np.linalg.norm(reference))
+    neighbor_norms = np.linalg.norm(neighbors, axis=1)
+    denom = reference_norm * neighbor_norms
+
+    cos_angles = np.ones(neighbors.shape[0], dtype=np.float64)
+    valid_mask = denom > 0
+    if np.any(valid_mask):
+        cos_angles[valid_mask] = (
+            np.sum(reference * neighbors[valid_mask], axis=1) / denom[valid_mask]
+        )
+
+    cos_angles = np.clip(cos_angles, -1.0, 1.0)
+    return np.degrees(np.arccos(cos_angles))
+
+
+def _calculate_normal_angles(
+    point_cloud: o3d.geometry.PointCloud,
+    normals: np.ndarray,
+    knn_num: int,
+) -> np.ndarray:
+    points = np.asarray(point_cloud.points, dtype=np.float64)
+    tree = o3d.geometry.KDTreeFlann(point_cloud)
+    normal_angles = np.zeros(points.shape[0], dtype=np.float64)
+
+    for i in range(points.shape[0]):
+        _, idx, _ = tree.search_knn_vector_3d(points[i], knn_num + 1)
+        if len(idx) <= 1:
+            continue
+        current_normal = normals[i]
+        knn_normals = normals[np.asarray(idx[1:], dtype=np.int32)]
+        normal_angles[i] = float(np.mean(_vector_angles_deg(current_normal, knn_normals)))
+
+    return normal_angles
+
+
+def apply_curvature_aware_downsample(
+    point_cloud: o3d.geometry.PointCloud,
+    knn_num: int,
+    angle_threshold_deg: float,
+    high_curvature_every_k: int,
+    low_curvature_every_k: int,
+) -> o3d.geometry.PointCloud:
+    _ensure_non_empty(point_cloud)
+    if knn_num < 3:
+        raise ValueError("knn_num must be >= 3")
+    if angle_threshold_deg < 0:
+        raise ValueError("angle_threshold_deg must be >= 0")
+    if high_curvature_every_k < 1:
+        raise ValueError("high_curvature_every_k must be >= 1")
+    if low_curvature_every_k < 1:
+        raise ValueError("low_curvature_every_k must be >= 1")
+    if high_curvature_every_k > low_curvature_every_k:
+        raise ValueError(
+            "high_curvature_every_k must be <= low_curvature_every_k so high-curvature areas keep more points"
+        )
+
+    num_points = len(point_cloud.points)
+    if num_points <= 1:
+        raise ValueError("Point cloud must contain at least 2 points")
+
+    effective_knn = min(int(knn_num), num_points - 1)
+    if effective_knn < 1:
+        raise ValueError("Point cloud must contain more points than knn_num")
+
+    working_cloud = o3d.geometry.PointCloud(point_cloud)
+    working_cloud.estimate_normals(
+        search_param=o3d.geometry.KDTreeSearchParamKNN(knn=effective_knn)
+    )
+    normals = np.asarray(working_cloud.normals, dtype=np.float64)
+    normal_angles = _calculate_normal_angles(
+        point_cloud=working_cloud,
+        normals=normals,
+        knn_num=effective_knn,
+    )
+
+    high_indices = np.flatnonzero(normal_angles >= float(angle_threshold_deg)).astype(np.int32)
+    low_indices = np.flatnonzero(normal_angles < float(angle_threshold_deg)).astype(np.int32)
+
+    selected_parts: list[np.ndarray] = []
+    if high_indices.size > 0:
+        selected_parts.append(high_indices[:: int(high_curvature_every_k)])
+    if low_indices.size > 0:
+        selected_parts.append(low_indices[:: int(low_curvature_every_k)])
+
+    if not selected_parts:
+        raise ValueError("Curvature-aware downsampling produced an empty cloud.")
+
+    selected_indices = np.unique(np.concatenate(selected_parts))
+    downsampled = point_cloud.select_by_index(selected_indices.tolist())
+    if downsampled.is_empty():
+        raise ValueError("Curvature-aware downsampling produced an empty cloud.")
+
+    return downsampled

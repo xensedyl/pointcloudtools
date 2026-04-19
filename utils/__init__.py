@@ -10,6 +10,7 @@ from .io_utils import (
 )
 from .filter_ops import (
     apply_axis_aligned_crop,
+    apply_curvature_aware_downsample,
     apply_pass_through_filter,
     apply_random_downsample,
     apply_radius_filter,
@@ -83,6 +84,7 @@ __all__ = [
     "RegistrationResult",
     "SphereFitResult",
     "apply_axis_aligned_crop",
+    "apply_curvature_aware_downsample",
     "apply_pass_through_filter",
     "apply_random_downsample",
     "apply_radius_filter",

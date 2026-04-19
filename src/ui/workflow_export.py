@@ -27,6 +27,7 @@ if str(_PROJECT_ROOT) not in sys.path:
 
 from utils import (
     apply_axis_aligned_crop,
+    apply_curvature_aware_downsample,
     apply_pass_through_filter,
     apply_random_downsample,
     apply_radius_filter,
@@ -159,6 +160,15 @@ def _emit_source_step(step: dict[str, Any]) -> list[str]:
         lines.append(
             "    current = apply_random_downsample("
             f"current, sampling_ratio={_literal(params.get('sampling_ratio'))})"
+        )
+    elif op == "apply_curvature_aware_downsample":
+        lines.append(
+            "    current = apply_curvature_aware_downsample("
+            "current, "
+            f"knn_num={_literal(params.get('knn_num'))}, "
+            f"angle_threshold_deg={_literal(params.get('angle_threshold_deg'))}, "
+            f"high_curvature_every_k={_literal(params.get('high_curvature_every_k'))}, "
+            f"low_curvature_every_k={_literal(params.get('low_curvature_every_k'))})"
         )
     elif op == "apply_axis_aligned_crop":
         lines.append(
