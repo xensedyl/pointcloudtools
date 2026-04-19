@@ -52,6 +52,7 @@ from utils import (
     run_multi_plane_segmentation,
     run_normal_estimation,
     run_plane_segmentation,
+    run_region_growing_segmentation,
     run_surface_curvature,
     run_sphere_segmentation,
     segment_by_curvature_range,
@@ -246,6 +247,35 @@ def _emit_source_step(step: dict[str, Any]) -> list[str]:
             f"random_seed={_literal(params.get('random_seed', 42))})"
         )
         lines.append("    current = _line_result.inlier_cloud")
+    elif op == "run_region_growing_segmentation_select_non_noise":
+        lines.append(
+            "    _region_result = run_region_growing_segmentation("
+            "current, "
+            f"min_cluster_size={_literal(params.get('min_cluster_size'))}, "
+            f"max_cluster_size={_literal(params.get('max_cluster_size'))}, "
+            f"neighbour_number={_literal(params.get('neighbour_number'))}, "
+            f"theta_threshold_deg={_literal(params.get('theta_threshold_deg'))}, "
+            f"curvature_threshold={_literal(params.get('curvature_threshold'))})"
+        )
+        lines.append("    current = _select_non_noise(current, _region_result.labels)")
+    elif op == "run_region_growing_segmentation_select_regions":
+        lines.append(
+            "    _region_result = run_region_growing_segmentation("
+            "current, "
+            f"min_cluster_size={_literal(params.get('min_cluster_size'))}, "
+            f"max_cluster_size={_literal(params.get('max_cluster_size'))}, "
+            f"neighbour_number={_literal(params.get('neighbour_number'))}, "
+            f"theta_threshold_deg={_literal(params.get('theta_threshold_deg'))}, "
+            f"curvature_threshold={_literal(params.get('curvature_threshold'))})"
+        )
+        lines.append(
+            f"    _selected_regions = np.asarray({_literal(params.get('selected_regions', []))}, dtype=np.int32) - 1"
+        )
+        lines.append("    _selected_mask = np.isin(_region_result.labels, _selected_regions)")
+        lines.append("    _selected_indices = np.flatnonzero(_selected_mask).astype(np.int32)")
+        lines.append("    if _selected_indices.size == 0:")
+        lines.append("        raise ValueError('No selected region points found.')")
+        lines.append("    current = current.select_by_index(_selected_indices.tolist())")
     elif op == "run_sphere_segmentation":
         lines.append(
             "    _sphere_result = run_sphere_segmentation("

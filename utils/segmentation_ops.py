@@ -5,6 +5,7 @@
 - KMeans 聚类：基于欧式距离的 K 类划分，返回质心与 inertia
 - 欧式聚类：基于半径邻域连通扩展的簇划分
 - 快速欧式聚类：基于 hybrid 邻域（半径+最大邻点）连通扩展
+- 区域生长分割：基于法向量平滑约束和曲率阈值的区域生长
 - 曲率阈值分割：按单一阈值筛选高/低曲率区域
 - 曲率区间分割：按上下界范围提取指定曲率区间的点
 """
@@ -60,6 +61,16 @@ class EuclideanClusterResult:
     num_clusters: int
     clusters: list[np.ndarray]
     cluster_sizes: np.ndarray
+
+
+@dataclass(slots=True)
+class RegionGrowingResult:
+    colored_cloud: o3d.geometry.PointCloud
+    labels: np.ndarray
+    num_clusters: int
+    clusters: list[np.ndarray]
+    cluster_sizes: np.ndarray
+    curvature: np.ndarray
 
 
 def _colorize_cluster_labels(
@@ -322,6 +333,124 @@ def run_fast_euclidean_clustering(
         num_clusters=num_clusters,
         clusters=clusters,
         cluster_sizes=cluster_sizes,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Region growing segmentation
+# ---------------------------------------------------------------------------
+
+def run_region_growing_segmentation(
+    point_cloud: o3d.geometry.PointCloud,
+    min_cluster_size: int = 1,
+    max_cluster_size: int = 1000000,
+    neighbour_number: int = 30,
+    theta_threshold_deg: float = 30.0,
+    curvature_threshold: float = 0.05,
+) -> RegionGrowingResult:
+    if point_cloud.is_empty():
+        raise ValueError("Point cloud is empty.")
+    if min_cluster_size < 1:
+        raise ValueError("min_cluster_size must be >= 1")
+    if max_cluster_size < min_cluster_size:
+        raise ValueError("max_cluster_size must be >= min_cluster_size")
+    if neighbour_number < 3:
+        raise ValueError("neighbour_number must be >= 3")
+    if not np.isfinite(theta_threshold_deg) or theta_threshold_deg <= 0:
+        raise ValueError("theta_threshold_deg must be > 0")
+    if not np.isfinite(curvature_threshold) or curvature_threshold < 0:
+        raise ValueError("curvature_threshold must be >= 0")
+
+    working_cloud = clone_point_cloud(point_cloud)
+    if not working_cloud.has_normals() or len(working_cloud.normals) != len(working_cloud.points):
+        working_cloud.estimate_normals(
+            search_param=o3d.geometry.KDTreeSearchParamKNN(knn=int(neighbour_number))
+        )
+
+    num_points = len(working_cloud.points)
+    kdtree = o3d.geometry.KDTreeFlann(working_cloud)
+
+    point_neighbours = np.zeros((num_points, neighbour_number), dtype=np.int32)
+    for idx in range(num_points):
+        _, nn_indices, _ = kdtree.search_knn_vector_3d(working_cloud.points[idx], neighbour_number)
+        if len(nn_indices) < neighbour_number:
+            padded = np.pad(
+                np.asarray(nn_indices, dtype=np.int32),
+                (0, neighbour_number - len(nn_indices)),
+                mode="edge",
+            )
+            point_neighbours[idx] = padded
+        else:
+            point_neighbours[idx] = np.asarray(nn_indices[:neighbour_number], dtype=np.int32)
+
+    working_cloud.estimate_covariances(
+        search_param=o3d.geometry.KDTreeSearchParamKNN(knn=int(neighbour_number))
+    )
+    covariances = np.asarray(working_cloud.covariances)
+    curvature = np.zeros(num_points, dtype=np.float64)
+    for idx in range(num_points):
+        eigenvalues = np.linalg.eigvalsh(covariances[idx])
+        eigenvalues = np.sort(np.real(eigenvalues))
+        denom = float(np.sum(eigenvalues))
+        curvature[idx] = float(eigenvalues[0] / denom) if denom > 1e-12 else 0.0
+
+    point_order = np.argsort(curvature)
+    labels = np.full(num_points, fill_value=-1, dtype=np.int32)
+    normals = np.asarray(working_cloud.normals, dtype=np.float64)
+    cosine_threshold = float(np.cos(np.deg2rad(theta_threshold_deg)))
+
+    clusters: list[np.ndarray] = []
+    next_label = 0
+
+    for seed_idx in point_order:
+        if labels[seed_idx] != -1:
+            continue
+
+        queue: deque[int] = deque([int(seed_idx)])
+        labels[seed_idx] = next_label
+        cluster_indices: list[int] = [int(seed_idx)]
+
+        while queue:
+            current_idx = queue.popleft()
+            current_normal = normals[current_idx]
+
+            for neighbor_idx in point_neighbours[current_idx]:
+                neighbor_idx = int(neighbor_idx)
+                if labels[neighbor_idx] != -1:
+                    continue
+
+                dot_normal = float(abs(np.dot(normals[neighbor_idx], current_normal)))
+                if dot_normal < cosine_threshold:
+                    continue
+
+                labels[neighbor_idx] = next_label
+                cluster_indices.append(neighbor_idx)
+
+                if curvature[neighbor_idx] <= curvature_threshold:
+                    queue.append(neighbor_idx)
+
+        cluster_array = np.asarray(cluster_indices, dtype=np.int32)
+        cluster_size = int(cluster_array.size)
+        if min_cluster_size <= cluster_size <= max_cluster_size:
+            clusters.append(cluster_array)
+            next_label += 1
+        else:
+            labels[cluster_array] = -1
+
+    relabeled = np.full(num_points, fill_value=-1, dtype=np.int32)
+    for label_idx, cluster_indices in enumerate(clusters):
+        relabeled[cluster_indices] = label_idx
+
+    colored_cloud, num_clusters = _colorize_cluster_labels(working_cloud, relabeled)
+    cluster_sizes = np.asarray([indices.size for indices in clusters], dtype=np.int32)
+
+    return RegionGrowingResult(
+        colored_cloud=colored_cloud,
+        labels=relabeled,
+        num_clusters=num_clusters,
+        clusters=clusters,
+        cluster_sizes=cluster_sizes,
+        curvature=curvature,
     )
 
 

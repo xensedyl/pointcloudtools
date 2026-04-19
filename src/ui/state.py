@@ -54,6 +54,9 @@ def init_state() -> None:
         "multi_plane_remaining_cloud": None,
         "multi_plane_plane_models": None,
         "multi_plane_plane_sizes": None,
+        "region_growing_result_cloud": None,
+        "region_growing_labels": None,
+        "region_growing_cluster_sizes": None,
         "sphere_inlier_cloud": None,
         "sphere_outlier_cloud": None,
         "sphere_center": None,
@@ -195,6 +198,9 @@ def clear_analysis_state() -> None:
     st.session_state.multi_plane_remaining_cloud = None
     st.session_state.multi_plane_plane_models = None
     st.session_state.multi_plane_plane_sizes = None
+    st.session_state.region_growing_result_cloud = None
+    st.session_state.region_growing_labels = None
+    st.session_state.region_growing_cluster_sizes = None
     st.session_state.sphere_inlier_cloud = None
     st.session_state.sphere_outlier_cloud = None
     st.session_state.sphere_center = None

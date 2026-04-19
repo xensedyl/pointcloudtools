@@ -3,12 +3,15 @@
 提供功能：
 - 从上传的文件字节流加载 Open3D 点云对象（支持 .ply/.pcd/.xyz/.xyzn/.xyzrgb/.pts/.txt）
 - 将点云序列化为指定格式的字节流，用于下载导出
+- 将多个点云分别序列化并打包为 zip 字节流
 - 点云深拷贝
 """
 from __future__ import annotations
 
+from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from zipfile import ZIP_DEFLATED, ZipFile
 
 import numpy as np
 import open3d as o3d
@@ -154,3 +157,29 @@ def point_cloud_to_bytes(
         if not success:
             raise ValueError(f"Failed to export point cloud as {extension}")
         return temp_path.read_bytes()
+
+
+def point_clouds_to_zip_bytes(
+    point_clouds: list[tuple[str, o3d.geometry.PointCloud]],
+    file_extension: str,
+    write_ascii: bool = False,
+) -> bytes:
+    """Serialize multiple point clouds and package them into a zip archive."""
+    if not point_clouds:
+        raise ValueError("No point clouds to export.")
+
+    extension = file_extension.lower()
+    if not extension.startswith("."):
+        extension = f".{extension}"
+
+    buffer = BytesIO()
+    with ZipFile(buffer, mode="w", compression=ZIP_DEFLATED) as zf:
+        for filename, point_cloud in point_clouds:
+            safe_name = Path(filename).stem or "point_cloud"
+            data = point_cloud_to_bytes(
+                point_cloud=point_cloud,
+                file_extension=extension,
+                write_ascii=write_ascii,
+            )
+            zf.writestr(f"{safe_name}{extension}", data)
+    return buffer.getvalue()

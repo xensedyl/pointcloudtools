@@ -10,9 +10,11 @@ from utils import (
     build_point_cloud_figure,
     build_sphere_fit_figure,
     clone_point_cloud,
+    point_clouds_to_zip_bytes,
     run_line_segmentation,
     run_multi_plane_segmentation,
     run_plane_segmentation,
+    run_region_growing_segmentation,
     run_sphere_segmentation,
 )
 
@@ -43,6 +45,19 @@ def _apply_cloud_to_current(
     )
     st.success(success_message)
     st.rerun()
+
+
+def _build_selected_region_cloud(source_cloud, labels: np.ndarray, selected_regions: list[int]):
+    if not selected_regions:
+        return None, np.array([], dtype=np.int32)
+
+    selected_labels = np.asarray(selected_regions, dtype=np.int32) - 1
+    selected_mask = np.isin(np.asarray(labels, dtype=np.int32), selected_labels)
+    selected_indices = np.flatnonzero(selected_mask).astype(np.int32)
+    if selected_indices.size == 0:
+        return None, selected_indices
+
+    return source_cloud.select_by_index(selected_indices.tolist()), selected_indices
 
 
 def _render_plane_fit_module() -> None:
@@ -421,6 +436,210 @@ def _render_line_fit_module() -> None:
             )
 
 
+def _render_region_growing_module() -> None:
+    source_current = st.session_state.source_current
+    if source_current is None:
+        st.info("请先加载源点云。")
+        return
+
+    st.info(
+        "算法流程：先为点云估计法向量和局部曲率，再按曲率从小到大选择种子点，"
+        "逐步把满足法向量夹角约束的邻域点并入当前区域。"
+        "如果邻域点的曲率也足够小，它还会继续作为新的种子向外扩展。"
+        "最后再按最小/最大点数筛选有效区域。\n\n"
+        "理解方式：区域生长适合把法线方向连续、局部几何平滑的表面分离出来。"
+        "平滑阈值越大，越容易把转折区域连成一个区域；曲率阈值越小，结果越偏向平滑表面。"
+    )
+
+    min_cluster_size = st.number_input(
+        "最小区域点数",
+        min_value=1,
+        max_value=200000000,
+        value=500,
+        step=10,
+        key="region_growing_min_cluster_size",
+    )
+    st.caption("最小区域点数：小于该点数的生长区域会被过滤掉。")
+
+    max_cluster_size = st.number_input(
+        "最大区域点数",
+        min_value=1,
+        max_value=200000000,
+        value=100000,
+        step=100,
+        key="region_growing_max_cluster_size",
+    )
+    st.caption("最大区域点数：大于该点数的区域会被过滤，用于排除过大的背景区域。")
+
+    neighbour_number = st.number_input(
+        "邻域搜索点数",
+        min_value=3,
+        max_value=1000,
+        value=30,
+        step=1,
+        key="region_growing_neighbour_number",
+    )
+    st.caption("邻域搜索点数：每个点用于法向量比较和曲率估计的 K 近邻数量。")
+
+    theta_threshold_deg = st.number_input(
+        "平滑阈值（度）",
+        min_value=0.1,
+        max_value=180.0,
+        value=30.0,
+        step=1.0,
+        format=UI_FLOAT_FORMAT,
+        key="region_growing_theta_threshold_deg",
+    )
+    st.caption("平滑阈值：相邻点法向量夹角小于该阈值时，才会被视为属于同一区域。")
+
+    curvature_threshold = st.number_input(
+        "曲率阈值",
+        min_value=0.0,
+        max_value=10.0,
+        value=0.05,
+        step=0.001,
+        format=UI_FLOAT_FORMAT,
+        key="region_growing_curvature_threshold",
+    )
+    st.caption("曲率阈值：曲率较小的点更容易继续作为种子向外生长。")
+
+    if st.button("计算区域生长分割", use_container_width=True, key="btn_run_region_growing"):
+        try:
+            result = run_region_growing_segmentation(
+                source_current,
+                min_cluster_size=int(min_cluster_size),
+                max_cluster_size=int(max_cluster_size),
+                neighbour_number=int(neighbour_number),
+                theta_threshold_deg=float(theta_threshold_deg),
+                curvature_threshold=float(curvature_threshold),
+            )
+        except ValueError as exc:
+            st.error(f"区域生长分割失败: {exc}")
+        else:
+            st.session_state.region_growing_result_cloud = result.colored_cloud
+            st.session_state.region_growing_labels = result.labels
+            st.session_state.region_growing_cluster_sizes = result.cluster_sizes
+            st.success(
+                f"区域生长分割完成: 区域数={result.num_clusters}, "
+                f"有效区域点数={int(np.count_nonzero(result.labels >= 0))}"
+            )
+
+    result_cloud = st.session_state.region_growing_result_cloud
+    labels = st.session_state.region_growing_labels
+    cluster_sizes = st.session_state.region_growing_cluster_sizes
+    if result_cloud is not None and labels is not None:
+        st.plotly_chart(
+            build_point_cloud_figure(
+                result_cloud,
+                "区域生长分割结果（不同颜色表示不同区域）",
+            ),
+            use_container_width=True,
+        )
+
+        if cluster_sizes is not None and len(cluster_sizes) > 0:
+            sorted_sizes = np.sort(np.asarray(cluster_sizes, dtype=np.int32))[::-1]
+            st.caption(
+                "区域大小统计: "
+                f"min={int(sorted_sizes.min())}, max={int(sorted_sizes.max())}, mean={float(sorted_sizes.mean()):.2f}"
+            )
+            st.caption(
+                "前 10 个区域点数（降序）: "
+                + np.array2string(sorted_sizes[:10], separator=", ")
+            )
+        else:
+            st.warning("没有满足大小约束的区域，请调整阈值参数。")
+
+        cluster_ids = np.unique(np.asarray(labels, dtype=np.int32))
+        valid_cluster_ids = cluster_ids[cluster_ids >= 0]
+        if valid_cluster_ids.size > 0:
+            region_options = [int(cluster_id) + 1 for cluster_id in valid_cluster_ids.tolist()]
+            selected_regions = st.multiselect(
+                "选择要显示或应用的区域",
+                options=region_options,
+                default=region_options[:1],
+                key="region_growing_selected_regions",
+                help="支持多选多个区域进行单独可视化，也可以把这些区域一起更新为当前点云。",
+            )
+
+            if selected_regions:
+                selected_region_cloud, selected_region_indices = _build_selected_region_cloud(
+                    source_current,
+                    np.asarray(labels, dtype=np.int32),
+                    [int(region_id) for region_id in selected_regions],
+                )
+                if selected_region_cloud is not None:
+                    st.plotly_chart(
+                        build_point_cloud_figure(
+                            selected_region_cloud,
+                            "所选区域点云预览",
+                        ),
+                        use_container_width=True,
+                    )
+                    st.caption(
+                        "当前选中区域: "
+                        + ", ".join([f"区域 {region_id}" for region_id in selected_regions])
+                    )
+                    st.caption(f"所选区域总点数: {int(selected_region_indices.size)}")
+            else:
+                st.info("请选择至少一个区域以进行单独可视化或更新当前点云。")
+
+            export_format = st.selectbox(
+                "保存每个区域的格式",
+                options=["pcd", "ply", "xyz"],
+                index=0,
+                key="region_growing_export_format",
+            )
+            export_items: list[tuple[str, object]] = []
+            for cluster_id in valid_cluster_ids.tolist():
+                cluster_indices = np.flatnonzero(np.asarray(labels) == cluster_id).astype(np.int32)
+                cluster_cloud = source_current.select_by_index(cluster_indices.tolist())
+                export_items.append((f"region_growing_cluster_{cluster_id + 1}", cluster_cloud))
+
+            try:
+                zip_bytes = point_clouds_to_zip_bytes(export_items, file_extension=export_format)
+            except ValueError as exc:
+                st.error(f"保存每个区域失败: {exc}")
+            else:
+                st.download_button(
+                    label="保存每个区域 (.zip)",
+                    data=zip_bytes,
+                    file_name=f"region_growing_clusters_{export_format}.zip",
+                    mime="application/zip",
+                    use_container_width=True,
+                    key="btn_download_region_growing_clusters",
+                )
+
+        st.markdown("**更新当前点云**")
+        if st.button(
+            "应用所选区域到当前点云",
+            use_container_width=True,
+            key="btn_apply_region_growing",
+        ):
+            selected_regions = st.session_state.get("region_growing_selected_regions", [])
+            selected_cloud, selected_indices = _build_selected_region_cloud(
+                source_current,
+                np.asarray(labels, dtype=np.int32),
+                [int(region_id) for region_id in selected_regions],
+            )
+            if selected_cloud is None or selected_indices.size == 0:
+                st.warning("请先选择至少一个有效区域。")
+            else:
+                _apply_cloud_to_current(
+                    cloud=selected_cloud,
+                    op="run_region_growing_segmentation_select_regions",
+                    title="区域生长分割（更新为所选区域）",
+                    params={
+                        "min_cluster_size": int(min_cluster_size),
+                        "max_cluster_size": int(max_cluster_size),
+                        "neighbour_number": int(neighbour_number),
+                        "theta_threshold_deg": float(theta_threshold_deg),
+                        "curvature_threshold": float(curvature_threshold),
+                        "selected_regions": [int(region_id) for region_id in selected_regions],
+                    },
+                    success_message="已将所选区域应用到当前点云。",
+                )
+
+
 def _render_sphere_fit_module() -> None:
     source_current = st.session_state.source_current
     if source_current is None:
@@ -503,8 +722,8 @@ def _render_sphere_fit_module() -> None:
 def render_fitting_tab() -> None:
     st.subheader("点云拟合")
 
-    plane_tab, multi_plane_tab, line_tab, sphere_tab = st.tabs(
-        ["平面拟合", "多平面分割", "空间直线拟合", "球体拟合"]
+    plane_tab, multi_plane_tab, line_tab, region_tab, sphere_tab = st.tabs(
+        ["平面拟合", "多平面分割", "空间直线拟合", "区域生长分割", "球体拟合"]
     )
 
     with plane_tab:
@@ -515,6 +734,9 @@ def render_fitting_tab() -> None:
 
     with line_tab:
         _render_line_fit_module()
+
+    with region_tab:
+        _render_region_growing_module()
 
     with sphere_tab:
         _render_sphere_fit_module()

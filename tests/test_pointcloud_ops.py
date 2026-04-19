@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+from io import BytesIO
+from zipfile import ZipFile
+
 import numpy as np
 import open3d as o3d
 
@@ -21,6 +24,8 @@ from utils.feature_ops import (
     run_surface_curvature,
 )
 from utils.io_utils import load_point_cloud_from_upload, point_cloud_to_bytes
+from utils.io_utils import point_clouds_to_zip_bytes
+from src.ui.workflow_export import build_workflow_script
 from utils.fitting_ops import (
     run_line_segmentation,
     run_multi_plane_segmentation,
@@ -32,6 +37,7 @@ from utils.segmentation_ops import (
     run_euclidean_clustering,
     run_fast_euclidean_clustering,
     run_kmeans_clustering,
+    run_region_growing_segmentation,
     segment_by_curvature_range,
 )
 
@@ -189,6 +195,77 @@ def test_point_cloud_to_bytes_supports_pcd_export() -> None:
     exported = point_cloud_to_bytes(cloud, "pcd")
 
     assert len(exported) > 0
+
+
+def test_point_clouds_to_zip_bytes_exports_multiple_files() -> None:
+    cloud_a = _build_point_cloud(
+        np.array(
+            [
+                [0.0, 0.0, 0.0],
+                [1.0, 0.0, 0.0],
+            ],
+            dtype=float,
+        )
+    )
+    cloud_b = _build_point_cloud(
+        np.array(
+            [
+                [0.0, 1.0, 0.0],
+                [0.0, 1.0, 1.0],
+            ],
+            dtype=float,
+        )
+    )
+
+    exported = point_clouds_to_zip_bytes(
+        [
+            ("cluster_a", cloud_a),
+            ("cluster_b", cloud_b),
+        ],
+        file_extension="pcd",
+    )
+
+    assert len(exported) > 0
+    with ZipFile(BytesIO(exported), mode="r") as zf:
+        names = sorted(zf.namelist())
+    assert names == ["cluster_a.pcd", "cluster_b.pcd"]
+
+    exported_ply = point_clouds_to_zip_bytes(
+        [
+            ("cluster_a", cloud_a),
+            ("cluster_b", cloud_b),
+        ],
+        file_extension="ply",
+    )
+
+    assert len(exported_ply) > 0
+    with ZipFile(BytesIO(exported_ply), mode="r") as zf:
+        ply_names = sorted(zf.namelist())
+    assert ply_names == ["cluster_a.ply", "cluster_b.ply"]
+
+
+def test_build_workflow_script_supports_selected_region_growing_regions() -> None:
+    script = build_workflow_script(
+        [
+            {
+                "category": "source",
+                "op": "run_region_growing_segmentation_select_regions",
+                "title": "区域生长分割（更新为所选区域）",
+                "params": {
+                    "min_cluster_size": 50,
+                    "max_cluster_size": 1000,
+                    "neighbour_number": 20,
+                    "theta_threshold_deg": 20.0,
+                    "curvature_threshold": 0.1,
+                    "selected_regions": [1, 3],
+                },
+            }
+        ]
+    )
+
+    assert "run_region_growing_segmentation(" in script
+    assert "_selected_regions = np.asarray([1, 3], dtype=np.int32) - 1" in script
+    assert "_selected_indices = np.flatnonzero(_selected_mask).astype(np.int32)" in script
 
 
 def test_dbscan_output_dimensions_match_input() -> None:
@@ -637,6 +714,30 @@ def test_line_segmentation_returns_line_inlier_subset() -> None:
     assert len(result.outlier_cloud.points) == 4
     assert result.inlier_indices.shape[0] == 120
     assert np.isclose(abs(np.dot(result.direction, direction)), 1.0, atol=1e-6)
+
+
+def test_region_growing_segmentation_returns_multiple_regions() -> None:
+    axis = np.linspace(-0.5, 0.5, 15)
+    xx, yy = np.meshgrid(axis, axis)
+    plane_a = np.column_stack([xx.reshape(-1), yy.reshape(-1), np.zeros(xx.size)])
+    yy2, zz2 = np.meshgrid(axis, axis)
+    plane_b = np.column_stack([np.full(yy2.size, 1.0), yy2.reshape(-1), zz2.reshape(-1)])
+    cloud = _build_point_cloud(np.vstack([plane_a, plane_b]))
+
+    result = run_region_growing_segmentation(
+        cloud,
+        min_cluster_size=50,
+        max_cluster_size=1000,
+        neighbour_number=20,
+        theta_threshold_deg=20.0,
+        curvature_threshold=0.1,
+    )
+
+    assert result.num_clusters >= 2
+    assert result.cluster_sizes.shape[0] == result.num_clusters
+    assert np.all(result.cluster_sizes >= 50)
+    assert len(result.colored_cloud.points) == len(cloud.points)
+    assert np.count_nonzero(result.labels >= 0) > 0
 
 
 def test_sphere_segmentation_returns_inlier_subset() -> None:
