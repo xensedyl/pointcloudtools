@@ -134,15 +134,13 @@ def render_filter_tab() -> None:
 
 def render_downsample_tab() -> None:
     st.subheader("下采样")
-    method = st.selectbox(
-        "下采样方式",
-        options=["体素下采样", "均匀下采样", "随机下采样", "曲率感知下采样"],
-        key="downsample_method",
+    st.caption("选择不同的下采样模块分别配置和执行。")
+
+    voxel_tab, uniform_tab, random_tab, curvature_tab = st.tabs(
+        ["体素下采样", "均匀下采样", "随机下采样", "曲率感知下采样"]
     )
 
-    result_clouds = None
-
-    if method == "体素下采样":
+    with voxel_tab:
         voxel_size = st.number_input(
             "体素尺寸",
             min_value=0.000001,
@@ -150,8 +148,9 @@ def render_downsample_tab() -> None:
             value=0.02,
             step=0.001,
             format=UI_FLOAT_FORMAT,
+            key="downsample_voxel_size",
         )
-        if st.button("应用体素下采样", use_container_width=True):
+        if st.button("应用体素下采样", use_container_width=True, key="btn_voxel_downsample"):
             result_clouds = apply_operation(
                 "体素下采样",
                 lambda cloud: apply_voxel_downsample(cloud, voxel_size=float(voxel_size)),
@@ -162,10 +161,18 @@ def render_downsample_tab() -> None:
                     "params": {"voxel_size": float(voxel_size)},
                 },
             )
+            if result_clouds is not None:
+                render_before_after(*result_clouds)
 
-    elif method == "均匀下采样":
-        every_k_points = st.number_input("每 k 个点保留 1 个", min_value=1, max_value=1000000, value=5)
-        if st.button("应用均匀下采样", use_container_width=True):
+    with uniform_tab:
+        every_k_points = st.number_input(
+            "每 k 个点保留 1 个",
+            min_value=1,
+            max_value=1000000,
+            value=5,
+            key="downsample_uniform_every_k",
+        )
+        if st.button("应用均匀下采样", use_container_width=True, key="btn_uniform_downsample"):
             result_clouds = apply_operation(
                 "均匀下采样",
                 lambda cloud: apply_uniform_downsample(cloud, every_k_points=int(every_k_points)),
@@ -176,10 +183,19 @@ def render_downsample_tab() -> None:
                     "params": {"every_k_points": int(every_k_points)},
                 },
             )
+            if result_clouds is not None:
+                render_before_after(*result_clouds)
 
-    elif method == "随机下采样":
-        ratio = st.number_input("保留比例", min_value=0.000001, max_value=1.0, value=0.5, step=0.01)
-        if st.button("应用随机下采样", use_container_width=True):
+    with random_tab:
+        ratio = st.number_input(
+            "保留比例",
+            min_value=0.000001,
+            max_value=1.0,
+            value=0.5,
+            step=0.01,
+            key="downsample_random_ratio",
+        )
+        if st.button("应用随机下采样", use_container_width=True, key="btn_random_downsample"):
             result_clouds = apply_operation(
                 "随机下采样",
                 lambda cloud: apply_random_downsample(cloud, sampling_ratio=float(ratio)),
@@ -190,10 +206,19 @@ def render_downsample_tab() -> None:
                     "params": {"sampling_ratio": float(ratio)},
                 },
             )
+            if result_clouds is not None:
+                render_before_after(*result_clouds)
 
-    else:
+    with curvature_tab:
         st.caption("原理：先根据邻域法向量夹角均值区分高曲率和低曲率区域，再对高曲率区域保留更多点。")
-        knn_num = st.number_input("K 近邻个数", min_value=3, max_value=1000000, value=10, step=1)
+        knn_num = st.number_input(
+            "K 近邻个数",
+            min_value=3,
+            max_value=1000000,
+            value=10,
+            step=1,
+            key="downsample_curvature_knn_num",
+        )
         angle_threshold_deg = st.number_input(
             "曲率划分阈值（度）",
             min_value=0.0,
@@ -201,6 +226,7 @@ def render_downsample_tab() -> None:
             value=30.0,
             step=1.0,
             format=UI_FLOAT_FORMAT,
+            key="downsample_curvature_threshold_deg",
         )
         high_curvature_every_k = st.number_input(
             "高曲率区域每 k 点保留 1 点",
@@ -208,6 +234,7 @@ def render_downsample_tab() -> None:
             max_value=1000000,
             value=5,
             step=1,
+            key="downsample_curvature_high_k",
         )
         low_curvature_every_k = st.number_input(
             "低曲率区域每 k 点保留 1 点",
@@ -215,9 +242,10 @@ def render_downsample_tab() -> None:
             max_value=1000000,
             value=10,
             step=1,
+            key="downsample_curvature_low_k",
         )
         st.caption("建议：高曲率区域的 k 应不大于低曲率区域的 k，这样特征区域会保留更多点。")
-        if st.button("应用曲率感知下采样", use_container_width=True):
+        if st.button("应用曲率感知下采样", use_container_width=True, key="btn_curvature_downsample"):
             result_clouds = apply_operation(
                 "曲率感知下采样",
                 lambda cloud: apply_curvature_aware_downsample(
@@ -239,9 +267,8 @@ def render_downsample_tab() -> None:
                     },
                 },
             )
-
-    if result_clouds is not None:
-        render_before_after(*result_clouds)
+            if result_clouds is not None:
+                render_before_after(*result_clouds)
 
 
 def render_crop_tab() -> None:
