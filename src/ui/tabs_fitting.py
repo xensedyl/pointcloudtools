@@ -553,10 +553,21 @@ def _render_region_growing_module() -> None:
         valid_cluster_ids = cluster_ids[cluster_ids >= 0]
         if valid_cluster_ids.size > 0:
             region_options = [int(cluster_id) + 1 for cluster_id in valid_cluster_ids.tolist()]
+            current_selected_regions = st.session_state.get("region_growing_selected_regions")
+            if not isinstance(current_selected_regions, list):
+                st.session_state.region_growing_selected_regions = region_options[:1]
+
+            select_all_col, clear_col = st.columns(2)
+            with select_all_col:
+                if st.button("全选区域", use_container_width=True, key="btn_region_growing_select_all"):
+                    st.session_state.region_growing_selected_regions = region_options
+            with clear_col:
+                if st.button("清空选择", use_container_width=True, key="btn_region_growing_clear_selection"):
+                    st.session_state.region_growing_selected_regions = []
+
             selected_regions = st.multiselect(
                 "选择要显示或应用的区域",
                 options=region_options,
-                default=region_options[:1],
                 key="region_growing_selected_regions",
                 help="支持多选多个区域进行单独可视化，也可以把这些区域一起更新为当前点云。",
             )
