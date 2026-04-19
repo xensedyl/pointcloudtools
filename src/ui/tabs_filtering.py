@@ -1,7 +1,10 @@
 """Filtering, downsampling and crop tabs."""
 from __future__ import annotations
 
+from typing import Any, Callable
+
 import numpy as np
+import open3d as o3d
 import streamlit as st
 
 from utils import (
@@ -18,8 +21,83 @@ from utils import (
 )
 
 from .config import UI_FLOAT_FORMAT
-from .state import apply_operation
+from .state import (
+    apply_operation,
+    clear_analysis_state,
+    clear_registration_state,
+    point_count,
+    record_workflow_step,
+)
 from .views import render_before_after
+
+
+def _run_downsample_preview(
+    *,
+    operation_name: str,
+    operation_title: str,
+    operation: Callable[[o3d.geometry.PointCloud], o3d.geometry.PointCloud],
+    workflow_op: str,
+    workflow_params: dict[str, Any],
+) -> None:
+    source_current = st.session_state.source_current
+    if source_current is None:
+        st.warning("请先加载源点云。")
+        return
+
+    try:
+        preview_cloud = operation(clone_point_cloud(source_current))
+    except ValueError as exc:
+        st.error(f"{operation_name}失败: {exc}")
+        return
+
+    st.session_state.downsample_preview_cloud = clone_point_cloud(preview_cloud)
+    st.session_state.downsample_preview_op = str(workflow_op)
+    st.session_state.downsample_preview_title = str(operation_title)
+    st.session_state.downsample_preview_params = dict(workflow_params)
+
+    before_count = point_count(source_current)
+    after_count = point_count(preview_cloud)
+    st.success(f"{operation_name}计算完成: {before_count:,} -> {after_count:,} 点")
+
+
+def _render_downsample_preview_area(
+    source_current: o3d.geometry.PointCloud | None,
+    *,
+    key_suffix: str,
+) -> None:
+    preview_cloud = st.session_state.get("downsample_preview_cloud")
+    preview_op = st.session_state.get("downsample_preview_op")
+    preview_title = st.session_state.get("downsample_preview_title")
+    preview_params = st.session_state.get("downsample_preview_params")
+
+    if source_current is None or preview_cloud is None:
+        return
+
+    render_before_after(source_current, preview_cloud, key_suffix=key_suffix)
+    st.caption("先检查下采样结果，确认后再决定是否更新当前点云。")
+
+    if st.button(
+        "应用下采样结果到当前点云",
+        use_container_width=True,
+        key=f"btn_apply_downsample_preview{key_suffix}",
+    ):
+        effective_preview_cloud = clone_point_cloud(preview_cloud)
+        effective_preview_op = preview_op if isinstance(preview_op, str) else None
+        effective_preview_title = preview_title if isinstance(preview_title, str) else None
+        effective_preview_params = dict(preview_params) if isinstance(preview_params, dict) else None
+
+        st.session_state.source_current = effective_preview_cloud
+        clear_analysis_state()
+        clear_registration_state()
+
+        if effective_preview_op is not None and effective_preview_params is not None:
+            record_workflow_step(
+                category="source",
+                op=effective_preview_op,
+                params=effective_preview_params,
+                title=effective_preview_title,
+            )
+        st.success("已将下采样结果应用到当前点云。")
 
 
 def render_filter_tab() -> None:
@@ -160,7 +238,12 @@ def render_filter_tab() -> None:
 
 def render_downsample_tab() -> None:
     st.subheader("下采样")
-    st.caption("选择不同的下采样模块分别配置和执行。")
+    st.caption("先计算下采样结果并预览，再选择是否应用到当前点云。")
+
+    source_current = st.session_state.source_current
+    if source_current is None:
+        st.info("请先加载源点云。")
+        return
 
     voxel_tab, uniform_tab, random_tab, fps_tab, curvature_tab = st.tabs(
         ["体素下采样", "均匀下采样", "随机下采样", "FPS下采样", "曲率感知下采样"]
@@ -176,19 +259,18 @@ def render_downsample_tab() -> None:
             format=UI_FLOAT_FORMAT,
             key="downsample_voxel_size",
         )
-        if st.button("应用体素下采样", use_container_width=True, key="btn_voxel_downsample"):
-            result_clouds = apply_operation(
-                "体素下采样",
-                lambda cloud: apply_voxel_downsample(cloud, voxel_size=float(voxel_size)),
-                workflow_step={
-                    "category": "source",
-                    "op": "apply_voxel_downsample",
-                    "title": "体素下采样",
-                    "params": {"voxel_size": float(voxel_size)},
-                },
+        if st.button("计算体素下采样", use_container_width=True, key="btn_voxel_downsample"):
+            _run_downsample_preview(
+                operation_name="体素下采样",
+                operation_title="体素下采样",
+                operation=lambda cloud: apply_voxel_downsample(cloud, voxel_size=float(voxel_size)),
+                workflow_op="apply_voxel_downsample",
+                workflow_params={"voxel_size": float(voxel_size)},
             )
-            if result_clouds is not None:
-                render_before_after(*result_clouds)
+        _render_downsample_preview_area(
+            st.session_state.source_current,
+            key_suffix="_downsample_voxel",
+        )
 
     with uniform_tab:
         every_k_points = st.number_input(
@@ -198,19 +280,21 @@ def render_downsample_tab() -> None:
             value=5,
             key="downsample_uniform_every_k",
         )
-        if st.button("应用均匀下采样", use_container_width=True, key="btn_uniform_downsample"):
-            result_clouds = apply_operation(
-                "均匀下采样",
-                lambda cloud: apply_uniform_downsample(cloud, every_k_points=int(every_k_points)),
-                workflow_step={
-                    "category": "source",
-                    "op": "apply_uniform_downsample",
-                    "title": "均匀下采样",
-                    "params": {"every_k_points": int(every_k_points)},
-                },
+        if st.button("计算均匀下采样", use_container_width=True, key="btn_uniform_downsample"):
+            _run_downsample_preview(
+                operation_name="均匀下采样",
+                operation_title="均匀下采样",
+                operation=lambda cloud: apply_uniform_downsample(
+                    cloud,
+                    every_k_points=int(every_k_points),
+                ),
+                workflow_op="apply_uniform_downsample",
+                workflow_params={"every_k_points": int(every_k_points)},
             )
-            if result_clouds is not None:
-                render_before_after(*result_clouds)
+        _render_downsample_preview_area(
+            st.session_state.source_current,
+            key_suffix="_downsample_uniform",
+        )
 
     with random_tab:
         ratio = st.number_input(
@@ -221,19 +305,21 @@ def render_downsample_tab() -> None:
             step=0.01,
             key="downsample_random_ratio",
         )
-        if st.button("应用随机下采样", use_container_width=True, key="btn_random_downsample"):
-            result_clouds = apply_operation(
-                "随机下采样",
-                lambda cloud: apply_random_downsample(cloud, sampling_ratio=float(ratio)),
-                workflow_step={
-                    "category": "source",
-                    "op": "apply_random_downsample",
-                    "title": "随机下采样",
-                    "params": {"sampling_ratio": float(ratio)},
-                },
+        if st.button("计算随机下采样", use_container_width=True, key="btn_random_downsample"):
+            _run_downsample_preview(
+                operation_name="随机下采样",
+                operation_title="随机下采样",
+                operation=lambda cloud: apply_random_downsample(
+                    cloud,
+                    sampling_ratio=float(ratio),
+                ),
+                workflow_op="apply_random_downsample",
+                workflow_params={"sampling_ratio": float(ratio)},
             )
-            if result_clouds is not None:
-                render_before_after(*result_clouds)
+        _render_downsample_preview_area(
+            st.session_state.source_current,
+            key_suffix="_downsample_random",
+        )
 
     with fps_tab:
         st.caption("FPS 通过迭代选择当前距离已选点集最远的点，使采样结果在空间中分布更均匀。")
@@ -254,26 +340,25 @@ def render_downsample_tab() -> None:
             step=1,
             key="downsample_fps_random_seed",
         )
-        if st.button("应用FPS下采样", use_container_width=True, key="btn_fps_downsample"):
-            result_clouds = apply_operation(
-                "FPS下采样",
-                lambda cloud: apply_farthest_point_downsample(
+        if st.button("计算FPS下采样", use_container_width=True, key="btn_fps_downsample"):
+            _run_downsample_preview(
+                operation_name="FPS下采样",
+                operation_title="FPS下采样",
+                operation=lambda cloud: apply_farthest_point_downsample(
                     cloud,
                     sample_count=int(sample_count),
                     random_seed=int(random_seed),
                 ),
-                workflow_step={
-                    "category": "source",
-                    "op": "apply_farthest_point_downsample",
-                    "title": "FPS下采样",
-                    "params": {
-                        "sample_count": int(sample_count),
-                        "random_seed": int(random_seed),
-                    },
+                workflow_op="apply_farthest_point_downsample",
+                workflow_params={
+                    "sample_count": int(sample_count),
+                    "random_seed": int(random_seed),
                 },
             )
-            if result_clouds is not None:
-                render_before_after(*result_clouds)
+        _render_downsample_preview_area(
+            st.session_state.source_current,
+            key_suffix="_downsample_fps",
+        )
 
     with curvature_tab:
         st.caption(
@@ -314,30 +399,29 @@ def render_downsample_tab() -> None:
             key="downsample_curvature_low_k",
         )
         st.caption("建议：高曲率区域的 k 不应大于低曲率区域的 k，这样特征区域会保留更多点。")
-        if st.button("应用曲率感知下采样", use_container_width=True, key="btn_curvature_downsample"):
-            result_clouds = apply_operation(
-                "曲率感知下采样",
-                lambda cloud: apply_curvature_aware_downsample(
+        if st.button("计算曲率感知下采样", use_container_width=True, key="btn_curvature_downsample"):
+            _run_downsample_preview(
+                operation_name="曲率感知下采样",
+                operation_title="曲率感知下采样",
+                operation=lambda cloud: apply_curvature_aware_downsample(
                     cloud,
                     knn_num=int(knn_num),
                     angle_threshold_deg=float(angle_threshold_deg),
                     high_curvature_every_k=int(high_curvature_every_k),
                     low_curvature_every_k=int(low_curvature_every_k),
                 ),
-                workflow_step={
-                    "category": "source",
-                    "op": "apply_curvature_aware_downsample",
-                    "title": "曲率感知下采样",
-                    "params": {
-                        "knn_num": int(knn_num),
-                        "angle_threshold_deg": float(angle_threshold_deg),
-                        "high_curvature_every_k": int(high_curvature_every_k),
-                        "low_curvature_every_k": int(low_curvature_every_k),
-                    },
+                workflow_op="apply_curvature_aware_downsample",
+                workflow_params={
+                    "knn_num": int(knn_num),
+                    "angle_threshold_deg": float(angle_threshold_deg),
+                    "high_curvature_every_k": int(high_curvature_every_k),
+                    "low_curvature_every_k": int(low_curvature_every_k),
                 },
             )
-            if result_clouds is not None:
-                render_before_after(*result_clouds)
+        _render_downsample_preview_area(
+            st.session_state.source_current,
+            key_suffix="_downsample_curvature",
+        )
 
 
 def render_crop_tab() -> None:

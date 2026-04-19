@@ -31,6 +31,10 @@ def init_state() -> None:
         "source_clustered": None,
         "source_cluster_labels": None,
         "source_cropped": None,
+        "downsample_preview_cloud": None,
+        "downsample_preview_op": None,
+        "downsample_preview_title": None,
+        "downsample_preview_params": None,
         "plane_inlier_cloud": None,
         "plane_outlier_cloud": None,
         "plane_model": None,
@@ -152,6 +156,10 @@ def clear_analysis_state() -> None:
     st.session_state.source_clustered = None
     st.session_state.source_cluster_labels = None
     st.session_state.source_cropped = None
+    st.session_state.downsample_preview_cloud = None
+    st.session_state.downsample_preview_op = None
+    st.session_state.downsample_preview_title = None
+    st.session_state.downsample_preview_params = None
     st.session_state.plane_inlier_cloud = None
     st.session_state.plane_outlier_cloud = None
     st.session_state.plane_model = None
