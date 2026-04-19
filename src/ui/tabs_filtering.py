@@ -13,6 +13,7 @@ from utils import (
     apply_farthest_point_downsample,
     apply_guided_filter,
     apply_mean_filter,
+    apply_median_filter,
     apply_pass_through_filter,
     apply_random_downsample,
     apply_radius_filter,
@@ -109,8 +110,8 @@ def render_filter_tab() -> None:
     st.subheader("滤波 / 降噪")
     st.caption("先计算滤波结果并预览，再选择是否应用到当前点云。")
 
-    statistical_tab, guided_tab, mean_tab, radius_tab, passthrough_tab = st.tabs(
-        ["统计滤波", "导向滤波", "均值滤波", "半径滤波", "直通滤波"]
+    statistical_tab, guided_tab, mean_tab, median_tab, radius_tab, passthrough_tab = st.tabs(
+        ["统计滤波", "导向滤波", "均值滤波", "中值滤波", "半径滤波", "直通滤波"]
     )
 
     with statistical_tab:
@@ -257,6 +258,47 @@ def render_filter_tab() -> None:
         _render_process_preview_area(
             st.session_state.source_current,
             key_suffix="_filter_mean",
+            apply_button_label="应用滤波结果到当前点云",
+            apply_success_message="已将滤波结果应用到当前点云。",
+            preview_caption="先检查滤波结果，确认后再决定是否更新当前点云。",
+        )
+
+    with median_tab:
+        st.caption("中值滤波会把每个点移动到其半径邻域的中值位置，对孤立噪声点通常更稳健。")
+        st.info(
+            "算法流程：先为每个点搜索半径邻域，再分别计算邻域内 x、y、z 坐标的中值，"
+            "最后用这个中值位置更新当前点。\n\n"
+            "理解方式：如果邻域里混入了少量偏离很大的噪声点，均值很容易被这些异常值拉偏；"
+            "而中值对异常值更不敏感，所以通常比均值滤波更稳健。"
+            "但如果半径过大，或者点云本身细节很薄，中值滤波同样会让边缘和细节变钝。\n\n"
+            "参数理解：搜索半径决定参与中值计算的邻域范围，半径越大，平滑越明显，但细节损失也越大。"
+        )
+        radius = st.number_input(
+            "搜索半径",
+            min_value=0.000001,
+            max_value=1000.0,
+            value=0.01,
+            step=0.001,
+            format=UI_FLOAT_FORMAT,
+            key="filter_median_radius",
+        )
+        st.caption("搜索半径：决定每个点参与中值计算的邻域范围。半径过小滤波作用弱，半径过大则可能抹平局部细节。")
+        if st.button("计算中值滤波", use_container_width=True, key="btn_filter_median"):
+            _run_process_preview(
+                operation_name="中值滤波",
+                operation_title="中值滤波",
+                operation=lambda cloud: apply_median_filter(
+                    cloud,
+                    radius=float(radius),
+                ),
+                workflow_op="apply_median_filter",
+                workflow_params={
+                    "radius": float(radius),
+                },
+            )
+        _render_process_preview_area(
+            st.session_state.source_current,
+            key_suffix="_filter_median",
             apply_button_label="应用滤波结果到当前点云",
             apply_success_message="已将滤波结果应用到当前点云。",
             preview_caption="先检查滤波结果，确认后再决定是否更新当前点云。",

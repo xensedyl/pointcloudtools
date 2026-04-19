@@ -8,6 +8,7 @@ from utils.filter_ops import (
     apply_farthest_point_downsample,
     apply_guided_filter,
     apply_mean_filter,
+    apply_median_filter,
     apply_pass_through_filter,
     apply_voxel_downsample,
 )
@@ -145,6 +146,17 @@ def test_mean_filter_preserves_point_count() -> None:
     cloud = _build_point_cloud(points)
 
     filtered = apply_mean_filter(cloud, radius=0.8)
+
+    assert len(filtered.points) == len(cloud.points)
+    assert not filtered.is_empty()
+
+
+def test_median_filter_preserves_point_count() -> None:
+    rng = np.random.default_rng(2025)
+    points = rng.normal(size=(150, 3))
+    cloud = _build_point_cloud(points)
+
+    filtered = apply_median_filter(cloud, radius=0.8)
 
     assert len(filtered.points) == len(cloud.points)
     assert not filtered.is_empty()

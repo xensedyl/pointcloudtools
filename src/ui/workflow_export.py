@@ -31,6 +31,7 @@ from utils import (
     apply_farthest_point_downsample,
     apply_guided_filter,
     apply_mean_filter,
+    apply_median_filter,
     apply_pass_through_filter,
     apply_random_downsample,
     apply_radius_filter,
@@ -147,6 +148,12 @@ def _emit_source_step(step: dict[str, Any]) -> list[str]:
     elif op == "apply_mean_filter":
         lines.append(
             "    current = apply_mean_filter("
+            "current, "
+            f"radius={_literal(params.get('radius'))})"
+        )
+    elif op == "apply_median_filter":
+        lines.append(
+            "    current = apply_median_filter("
             "current, "
             f"radius={_literal(params.get('radius'))})"
         )
