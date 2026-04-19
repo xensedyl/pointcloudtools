@@ -167,6 +167,57 @@ def apply_random_downsample(
     return downsampled
 
 
+def _farthest_point_sample_indices(
+    points: np.ndarray,
+    sample_count: int,
+    random_seed: int = 0,
+) -> np.ndarray:
+    num_points = points.shape[0]
+    if sample_count >= num_points:
+        return np.arange(num_points, dtype=np.int32)
+
+    xyz = np.asarray(points[:, :3], dtype=np.float64)
+    centroids = np.empty(sample_count, dtype=np.int32)
+    distance = np.full(num_points, np.inf, dtype=np.float64)
+    rng = np.random.default_rng(random_seed)
+    farthest = int(rng.integers(num_points))
+
+    for i in range(sample_count):
+        centroids[i] = farthest
+        centroid = xyz[farthest]
+        dist = np.sum((xyz - centroid) ** 2, axis=1)
+        distance = np.minimum(distance, dist)
+        farthest = int(np.argmax(distance))
+
+    return centroids
+
+
+def apply_farthest_point_downsample(
+    point_cloud: o3d.geometry.PointCloud,
+    sample_count: int,
+    random_seed: int = 0,
+) -> o3d.geometry.PointCloud:
+    _ensure_non_empty(point_cloud)
+    if sample_count < 1:
+        raise ValueError("sample_count must be >= 1")
+
+    num_points = len(point_cloud.points)
+    if sample_count >= num_points:
+        return point_cloud.select_by_index(list(range(num_points)))
+
+    points = np.asarray(point_cloud.points, dtype=np.float64)
+    selected_indices = _farthest_point_sample_indices(
+        points=points,
+        sample_count=int(sample_count),
+        random_seed=int(random_seed),
+    )
+    downsampled = point_cloud.select_by_index(selected_indices.tolist())
+    if downsampled.is_empty():
+        raise ValueError("Farthest point sampling produced an empty cloud.")
+
+    return downsampled
+
+
 def _vector_angles_deg(reference: np.ndarray, neighbors: np.ndarray) -> np.ndarray:
     reference_norm = float(np.linalg.norm(reference))
     neighbor_norms = np.linalg.norm(neighbors, axis=1)

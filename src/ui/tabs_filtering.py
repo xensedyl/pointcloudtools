@@ -7,6 +7,7 @@ import streamlit as st
 from utils import (
     apply_axis_aligned_crop,
     apply_curvature_aware_downsample,
+    apply_farthest_point_downsample,
     apply_pass_through_filter,
     apply_random_downsample,
     apply_radius_filter,
@@ -161,8 +162,8 @@ def render_downsample_tab() -> None:
     st.subheader("下采样")
     st.caption("选择不同的下采样模块分别配置和执行。")
 
-    voxel_tab, uniform_tab, random_tab, curvature_tab = st.tabs(
-        ["体素下采样", "均匀下采样", "随机下采样", "曲率感知下采样"]
+    voxel_tab, uniform_tab, random_tab, fps_tab, curvature_tab = st.tabs(
+        ["体素下采样", "均匀下采样", "随机下采样", "FPS下采样", "曲率感知下采样"]
     )
 
     with voxel_tab:
@@ -229,6 +230,46 @@ def render_downsample_tab() -> None:
                     "op": "apply_random_downsample",
                     "title": "随机下采样",
                     "params": {"sampling_ratio": float(ratio)},
+                },
+            )
+            if result_clouds is not None:
+                render_before_after(*result_clouds)
+
+    with fps_tab:
+        st.caption("FPS 通过迭代选择当前距离已选点集最远的点，使采样结果在空间中分布更均匀。")
+        st.caption("注意：FPS 的计算复杂度与输入点云的点数呈平方相关，不适合用来处理大规模点云。")
+        sample_count = st.number_input(
+            "采样点数",
+            min_value=1,
+            max_value=10_000_000,
+            value=500,
+            step=1,
+            key="downsample_fps_sample_count",
+        )
+        random_seed = st.number_input(
+            "随机种子",
+            min_value=0,
+            max_value=1_000_000_000,
+            value=0,
+            step=1,
+            key="downsample_fps_random_seed",
+        )
+        if st.button("应用FPS下采样", use_container_width=True, key="btn_fps_downsample"):
+            result_clouds = apply_operation(
+                "FPS下采样",
+                lambda cloud: apply_farthest_point_downsample(
+                    cloud,
+                    sample_count=int(sample_count),
+                    random_seed=int(random_seed),
+                ),
+                workflow_step={
+                    "category": "source",
+                    "op": "apply_farthest_point_downsample",
+                    "title": "FPS下采样",
+                    "params": {
+                        "sample_count": int(sample_count),
+                        "random_seed": int(random_seed),
+                    },
                 },
             )
             if result_clouds is not None:
