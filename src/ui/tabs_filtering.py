@@ -98,6 +98,7 @@ def _render_downsample_preview_area(
                 title=effective_preview_title,
             )
         st.success("已将下采样结果应用到当前点云。")
+        st.rerun()
 
 
 def render_filter_tab() -> None:
