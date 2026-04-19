@@ -23,16 +23,20 @@ from .views import render_before_after
 
 def render_filter_tab() -> None:
     st.subheader("滤波 / 降噪")
-    method = st.selectbox(
-        "滤波方式",
-        options=["统计滤波", "半径滤波", "PassThrough"],
-        key="filter_method",
+    st.caption("选择不同的滤波模块分别配置和执行。")
+
+    statistical_tab, radius_tab, passthrough_tab = st.tabs(
+        ["统计滤波", "半径滤波", "直通滤波"]
     )
 
-    result_clouds = None
-
-    if method == "统计滤波":
-        nb_neighbors = st.number_input("邻域点数量", min_value=2, max_value=1000000, value=20)
+    with statistical_tab:
+        nb_neighbors = st.number_input(
+            "邻域点数量",
+            min_value=2,
+            max_value=1_000_000,
+            value=20,
+            key="filter_stat_nb_neighbors",
+        )
         std_ratio = st.number_input(
             "标准差倍数",
             min_value=0.01,
@@ -40,8 +44,10 @@ def render_filter_tab() -> None:
             value=2.0,
             step=0.1,
             format=UI_FLOAT_FORMAT,
+            key="filter_stat_std_ratio",
         )
-        if st.button("应用统计滤波", use_container_width=True):
+        result_clouds = None
+        if st.button("应用统计滤波", use_container_width=True, key="btn_filter_statistical"):
             result_clouds = apply_operation(
                 "统计滤波",
                 lambda cloud: apply_statistical_filter(
@@ -59,9 +65,17 @@ def render_filter_tab() -> None:
                     },
                 },
             )
+        if result_clouds is not None:
+            render_before_after(*result_clouds)
 
-    elif method == "半径滤波":
-        nb_points = st.number_input("半径内最小点数", min_value=1, max_value=1000000, value=16)
+    with radius_tab:
+        nb_points = st.number_input(
+            "半径内最少点数",
+            min_value=1,
+            max_value=1_000_000,
+            value=16,
+            key="filter_radius_nb_points",
+        )
         radius = st.number_input(
             "搜索半径",
             min_value=0.000001,
@@ -69,8 +83,10 @@ def render_filter_tab() -> None:
             value=0.05,
             step=0.001,
             format=UI_FLOAT_FORMAT,
+            key="filter_radius_value",
         )
-        if st.button("应用半径滤波", use_container_width=True):
+        result_clouds = None
+        if st.button("应用半径滤波", use_container_width=True, key="btn_filter_radius"):
             result_clouds = apply_operation(
                 "半径滤波",
                 lambda cloud: apply_radius_filter(
@@ -88,9 +104,16 @@ def render_filter_tab() -> None:
                     },
                 },
             )
+        if result_clouds is not None:
+            render_before_after(*result_clouds)
 
-    else:
-        axis = st.selectbox("过滤轴", options=["x", "y", "z"], index=2)
+    with passthrough_tab:
+        axis = st.selectbox(
+            "过滤轴",
+            options=["x", "y", "z"],
+            index=2,
+            key="filter_passthrough_axis",
+        )
         min_value = st.number_input(
             "最小值",
             min_value=-1_000_000.0,
@@ -98,6 +121,7 @@ def render_filter_tab() -> None:
             value=-1.0,
             step=0.01,
             format=UI_FLOAT_FORMAT,
+            key="filter_passthrough_min",
         )
         max_value = st.number_input(
             "最大值",
@@ -106,10 +130,12 @@ def render_filter_tab() -> None:
             value=1.0,
             step=0.01,
             format=UI_FLOAT_FORMAT,
+            key="filter_passthrough_max",
         )
-        if st.button("应用PassThrough滤波", use_container_width=True):
+        result_clouds = None
+        if st.button("应用直通滤波", use_container_width=True, key="btn_filter_passthrough"):
             result_clouds = apply_operation(
-                "PassThrough滤波",
+                "直通滤波",
                 lambda cloud: apply_pass_through_filter(
                     cloud,
                     axis=axis,
@@ -119,7 +145,7 @@ def render_filter_tab() -> None:
                 workflow_step={
                     "category": "source",
                     "op": "apply_pass_through_filter",
-                    "title": "PassThrough滤波",
+                    "title": "直通滤波",
                     "params": {
                         "axis": str(axis),
                         "min_value": float(min_value),
@@ -127,9 +153,8 @@ def render_filter_tab() -> None:
                     },
                 },
             )
-
-    if result_clouds is not None:
-        render_before_after(*result_clouds)
+        if result_clouds is not None:
+            render_before_after(*result_clouds)
 
 
 def render_downsample_tab() -> None:
@@ -168,7 +193,7 @@ def render_downsample_tab() -> None:
         every_k_points = st.number_input(
             "每 k 个点保留 1 个",
             min_value=1,
-            max_value=1000000,
+            max_value=1_000_000,
             value=5,
             key="downsample_uniform_every_k",
         )
@@ -210,11 +235,14 @@ def render_downsample_tab() -> None:
                 render_before_after(*result_clouds)
 
     with curvature_tab:
-        st.caption("原理：先根据邻域法向量夹角均值区分高曲率和低曲率区域，再对高曲率区域保留更多点。")
+        st.caption(
+            "原理：先根据邻域法向量夹角均值区分高曲率和低曲率区域，"
+            "再对高曲率区域保留更多点。"
+        )
         knn_num = st.number_input(
             "K 近邻个数",
             min_value=3,
-            max_value=1000000,
+            max_value=1_000_000,
             value=10,
             step=1,
             key="downsample_curvature_knn_num",
@@ -231,7 +259,7 @@ def render_downsample_tab() -> None:
         high_curvature_every_k = st.number_input(
             "高曲率区域每 k 点保留 1 点",
             min_value=1,
-            max_value=1000000,
+            max_value=1_000_000,
             value=5,
             step=1,
             key="downsample_curvature_high_k",
@@ -239,12 +267,12 @@ def render_downsample_tab() -> None:
         low_curvature_every_k = st.number_input(
             "低曲率区域每 k 点保留 1 点",
             min_value=1,
-            max_value=1000000,
+            max_value=1_000_000,
             value=10,
             step=1,
             key="downsample_curvature_low_k",
         )
-        st.caption("建议：高曲率区域的 k 应不大于低曲率区域的 k，这样特征区域会保留更多点。")
+        st.caption("建议：高曲率区域的 k 不应大于低曲率区域的 k，这样特征区域会保留更多点。")
         if st.button("应用曲率感知下采样", use_container_width=True, key="btn_curvature_downsample"):
             result_clouds = apply_operation(
                 "曲率感知下采样",
@@ -283,10 +311,7 @@ def render_crop_tab() -> None:
     xyz_min = points.min(axis=0)
     xyz_max = points.max(axis=0)
 
-    st.caption(
-        "拖动每个轴的范围滑块，实时预览裁剪框。"
-        "确认后点击“应用裁剪”。"
-    )
+    st.caption("拖动每个轴的范围滑块，实时预览裁剪框。确认后点击“应用裁剪”。")
 
     cfg_col1, cfg_col2 = st.columns(2)
     with cfg_col1:

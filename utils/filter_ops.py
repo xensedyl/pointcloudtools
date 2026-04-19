@@ -74,7 +74,7 @@ def apply_pass_through_filter(
     selected_indices = np.flatnonzero(mask)
 
     if selected_indices.size == 0:
-        raise ValueError("PassThrough result is empty. Please relax the range.")
+        raise ValueError("直通滤波结果为空，请放宽筛选范围。")
 
     return point_cloud.select_by_index(selected_indices.tolist())
 
