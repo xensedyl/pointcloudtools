@@ -29,6 +29,7 @@ from utils import (
     apply_axis_aligned_crop,
     apply_curvature_aware_downsample,
     apply_farthest_point_downsample,
+    apply_guided_filter,
     apply_pass_through_filter,
     apply_random_downsample,
     apply_radius_filter,
@@ -133,6 +134,14 @@ def _emit_source_step(step: dict[str, Any]) -> list[str]:
             "    current = apply_statistical_filter("
             f"current, nb_neighbors={_literal(params.get('nb_neighbors'))}, "
             f"std_ratio={_literal(params.get('std_ratio'))})"
+        )
+    elif op == "apply_guided_filter":
+        lines.append(
+            "    current = apply_guided_filter("
+            "current, "
+            f"radius={_literal(params.get('radius'))}, "
+            f"epsilon={_literal(params.get('epsilon'))}, "
+            f"iterations={_literal(params.get('iterations', 1))})"
         )
     elif op == "apply_radius_filter":
         lines.append(

@@ -11,6 +11,7 @@ from utils import (
     apply_axis_aligned_crop,
     apply_curvature_aware_downsample,
     apply_farthest_point_downsample,
+    apply_guided_filter,
     apply_pass_through_filter,
     apply_random_downsample,
     apply_radius_filter,
@@ -105,8 +106,8 @@ def render_filter_tab() -> None:
     st.subheader("滤波 / 降噪")
     st.caption("选择不同的滤波模块分别配置和执行。")
 
-    statistical_tab, radius_tab, passthrough_tab = st.tabs(
-        ["统计滤波", "半径滤波", "直通滤波"]
+    statistical_tab, guided_tab, radius_tab, passthrough_tab = st.tabs(
+        ["统计滤波", "导向滤波", "半径滤波", "直通滤波"]
     )
 
     with statistical_tab:
@@ -142,6 +143,72 @@ def render_filter_tab() -> None:
                     "params": {
                         "nb_neighbors": int(nb_neighbors),
                         "std_ratio": float(std_ratio),
+                    },
+                },
+            )
+        if result_clouds is not None:
+            render_before_after(*result_clouds)
+
+    with guided_tab:
+        st.caption("导向滤波通过局部邻域均值和协方差构造仿射映射，平滑噪声同时尽量保留几何结构。")
+        st.info(
+            "算法流程：先为每个点搜索半径邻域，再计算该邻域的均值和协方差矩阵，"
+            "然后构造一个局部仿射映射来更新当前点的位置。\n\n"
+            "理解方式：如果一个点位于平坦且连续的表面上，它和邻域点的几何分布通常比较稳定，"
+            "导向滤波会把它轻微拉回到更平滑的位置，从而减弱噪声；"
+            "如果一个点位于边缘、尖角或局部结构变化明显的位置，局部协方差会反映出这种方向性，"
+            "因此导向滤波会尽量沿着局部结构进行平滑，而不是像简单均值滤波那样直接把几何细节抹平。\n\n"
+            "参数理解：搜索半径决定看多大的邻域，epsilon 控制平滑强度，迭代次数决定重复平滑多少轮。"
+        )
+        st.caption("提示：搜索半径过小时，很多点可能找不到足够邻域，导向滤波效果会变弱。")
+        radius = st.number_input(
+            "搜索半径",
+            min_value=0.000001,
+            max_value=1000.0,
+            value=0.01,
+            step=0.001,
+            format=UI_FLOAT_FORMAT,
+            key="filter_guided_radius",
+        )
+        st.caption("搜索半径：决定每个点参与滤波的邻域范围。半径越大，平滑范围越大；半径过小则可能邻域不足，滤波效果不明显。")
+        epsilon = st.number_input(
+            "正则项 epsilon",
+            min_value=0.00000001,
+            max_value=1000.0,
+            value=0.1,
+            step=0.001,
+            format=UI_FLOAT_FORMAT,
+            key="filter_guided_epsilon",
+        )
+        st.caption("正则项 epsilon：控制平滑强度。值越大，点越容易被拉向邻域均值；值过大可能导致点云塌缩到少数位置。")
+        iterations = st.number_input(
+            "迭代次数",
+            min_value=1,
+            max_value=1000,
+            value=1,
+            step=1,
+            key="filter_guided_iterations",
+        )
+        st.caption("迭代次数：表示重复执行导向滤波的轮数。次数越多降噪越明显，但也更容易破坏表面点的均匀分布。")
+        st.caption("多次过滤会进一步降低噪声，但可能导致点在表面上的分布变得不均匀。")
+        result_clouds = None
+        if st.button("应用导向滤波", use_container_width=True, key="btn_filter_guided"):
+            result_clouds = apply_operation(
+                "导向滤波",
+                lambda cloud: apply_guided_filter(
+                    cloud,
+                    radius=float(radius),
+                    epsilon=float(epsilon),
+                    iterations=int(iterations),
+                ),
+                workflow_step={
+                    "category": "source",
+                    "op": "apply_guided_filter",
+                    "title": "导向滤波",
+                    "params": {
+                        "radius": float(radius),
+                        "epsilon": float(epsilon),
+                        "iterations": int(iterations),
                     },
                 },
             )

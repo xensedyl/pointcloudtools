@@ -6,6 +6,7 @@ import open3d as o3d
 from utils.filter_ops import (
     apply_curvature_aware_downsample,
     apply_farthest_point_downsample,
+    apply_guided_filter,
     apply_pass_through_filter,
     apply_voxel_downsample,
 )
@@ -124,6 +125,17 @@ def test_farthest_point_downsample_returns_requested_count() -> None:
 
     assert len(downsampled.points) == 25
     assert len(downsampled.points) <= len(cloud.points)
+
+
+def test_guided_filter_preserves_point_count() -> None:
+    rng = np.random.default_rng(1234)
+    points = rng.normal(size=(150, 3))
+    cloud = _build_point_cloud(points)
+
+    filtered = apply_guided_filter(cloud, radius=0.8, epsilon=0.1, iterations=2)
+
+    assert len(filtered.points) == len(cloud.points)
+    assert not filtered.is_empty()
 
 
 def test_load_point_cloud_from_upload_supports_pcd() -> None:

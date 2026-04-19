@@ -56,6 +56,66 @@ def apply_radius_filter(
     return filtered
 
 
+def _guided_filter_once(
+    point_cloud: o3d.geometry.PointCloud,
+    radius: float,
+    epsilon: float,
+) -> o3d.geometry.PointCloud:
+    points = np.asarray(point_cloud.points, dtype=np.float64)
+    if points.shape[0] < 3:
+        raise ValueError("Point cloud must contain at least 3 points")
+
+    kdtree = o3d.geometry.KDTreeFlann(point_cloud)
+    filtered_points = points.copy()
+
+    for i in range(points.shape[0]):
+        k, idx, _ = kdtree.search_radius_vector_3d(point_cloud.points[i], radius)
+        if k < 3:
+            continue
+
+        neighbors = points[np.asarray(idx, dtype=np.int32)]
+        mean = np.mean(neighbors, axis=0)
+        cov = np.cov(neighbors.T)
+        regularized = cov + float(epsilon) * np.eye(3, dtype=np.float64)
+        inv_term = np.linalg.inv(regularized)
+
+        affine_a = cov @ inv_term
+        affine_b = mean - affine_a @ mean
+        filtered_points[i] = affine_a @ points[i] + affine_b
+
+    filtered_cloud = o3d.geometry.PointCloud(point_cloud)
+    filtered_cloud.points = o3d.utility.Vector3dVector(filtered_points)
+    return filtered_cloud
+
+
+def apply_guided_filter(
+    point_cloud: o3d.geometry.PointCloud,
+    radius: float,
+    epsilon: float,
+    iterations: int = 1,
+) -> o3d.geometry.PointCloud:
+    _ensure_non_empty(point_cloud)
+    if radius <= 0:
+        raise ValueError("radius must be > 0")
+    if epsilon <= 0:
+        raise ValueError("epsilon must be > 0")
+    if iterations < 1:
+        raise ValueError("iterations must be >= 1")
+
+    filtered_cloud = o3d.geometry.PointCloud(point_cloud)
+    for _ in range(int(iterations)):
+        filtered_cloud = _guided_filter_once(
+            filtered_cloud,
+            radius=float(radius),
+            epsilon=float(epsilon),
+        )
+
+    if filtered_cloud.is_empty():
+        raise ValueError("Guided filtering produced an empty cloud.")
+
+    return filtered_cloud
+
+
 def apply_pass_through_filter(
     point_cloud: o3d.geometry.PointCloud,
     axis: Literal["x", "y", "z"],
