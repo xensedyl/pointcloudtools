@@ -31,6 +31,10 @@ def init_state() -> None:
         "source_clustered": None,
         "source_cluster_labels": None,
         "source_cropped": None,
+        "process_preview_cloud": None,
+        "process_preview_op": None,
+        "process_preview_title": None,
+        "process_preview_params": None,
         "downsample_preview_cloud": None,
         "downsample_preview_op": None,
         "downsample_preview_title": None,
@@ -156,6 +160,10 @@ def clear_analysis_state() -> None:
     st.session_state.source_clustered = None
     st.session_state.source_cluster_labels = None
     st.session_state.source_cropped = None
+    st.session_state.process_preview_cloud = None
+    st.session_state.process_preview_op = None
+    st.session_state.process_preview_title = None
+    st.session_state.process_preview_params = None
     st.session_state.downsample_preview_cloud = None
     st.session_state.downsample_preview_op = None
     st.session_state.downsample_preview_title = None

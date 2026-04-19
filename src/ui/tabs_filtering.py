@@ -23,7 +23,6 @@ from utils import (
 
 from .config import UI_FLOAT_FORMAT
 from .state import (
-    apply_operation,
     clear_analysis_state,
     clear_registration_state,
     point_count,
@@ -32,7 +31,7 @@ from .state import (
 from .views import render_before_after
 
 
-def _run_downsample_preview(
+def _run_process_preview(
     *,
     operation_name: str,
     operation_title: str,
@@ -51,36 +50,39 @@ def _run_downsample_preview(
         st.error(f"{operation_name}失败: {exc}")
         return
 
-    st.session_state.downsample_preview_cloud = clone_point_cloud(preview_cloud)
-    st.session_state.downsample_preview_op = str(workflow_op)
-    st.session_state.downsample_preview_title = str(operation_title)
-    st.session_state.downsample_preview_params = dict(workflow_params)
+    st.session_state.process_preview_cloud = clone_point_cloud(preview_cloud)
+    st.session_state.process_preview_op = str(workflow_op)
+    st.session_state.process_preview_title = str(operation_title)
+    st.session_state.process_preview_params = dict(workflow_params)
 
     before_count = point_count(source_current)
     after_count = point_count(preview_cloud)
     st.success(f"{operation_name}计算完成: {before_count:,} -> {after_count:,} 点")
 
 
-def _render_downsample_preview_area(
+def _render_process_preview_area(
     source_current: o3d.geometry.PointCloud | None,
     *,
     key_suffix: str,
+    apply_button_label: str,
+    apply_success_message: str,
+    preview_caption: str,
 ) -> None:
-    preview_cloud = st.session_state.get("downsample_preview_cloud")
-    preview_op = st.session_state.get("downsample_preview_op")
-    preview_title = st.session_state.get("downsample_preview_title")
-    preview_params = st.session_state.get("downsample_preview_params")
+    preview_cloud = st.session_state.get("process_preview_cloud")
+    preview_op = st.session_state.get("process_preview_op")
+    preview_title = st.session_state.get("process_preview_title")
+    preview_params = st.session_state.get("process_preview_params")
 
     if source_current is None or preview_cloud is None:
         return
 
     render_before_after(source_current, preview_cloud, key_suffix=key_suffix)
-    st.caption("先检查下采样结果，确认后再决定是否更新当前点云。")
+    st.caption(preview_caption)
 
     if st.button(
-        "应用下采样结果到当前点云",
+        apply_button_label,
         use_container_width=True,
-        key=f"btn_apply_downsample_preview{key_suffix}",
+        key=f"btn_apply_process_preview{key_suffix}",
     ):
         effective_preview_cloud = clone_point_cloud(preview_cloud)
         effective_preview_op = preview_op if isinstance(preview_op, str) else None
@@ -98,13 +100,13 @@ def _render_downsample_preview_area(
                 params=effective_preview_params,
                 title=effective_preview_title,
             )
-        st.success("已将下采样结果应用到当前点云。")
+        st.success(apply_success_message)
         st.rerun()
 
 
 def render_filter_tab() -> None:
     st.subheader("滤波 / 降噪")
-    st.caption("选择不同的滤波模块分别配置和执行。")
+    st.caption("先计算滤波结果并预览，再选择是否应用到当前点云。")
 
     statistical_tab, guided_tab, radius_tab, passthrough_tab = st.tabs(
         ["统计滤波", "导向滤波", "半径滤波", "直通滤波"]
@@ -127,27 +129,28 @@ def render_filter_tab() -> None:
             format=UI_FLOAT_FORMAT,
             key="filter_stat_std_ratio",
         )
-        result_clouds = None
-        if st.button("应用统计滤波", use_container_width=True, key="btn_filter_statistical"):
-            result_clouds = apply_operation(
-                "统计滤波",
-                lambda cloud: apply_statistical_filter(
+        if st.button("计算统计滤波", use_container_width=True, key="btn_filter_statistical"):
+            _run_process_preview(
+                operation_name="统计滤波",
+                operation_title="统计滤波",
+                operation=lambda cloud: apply_statistical_filter(
                     cloud,
                     nb_neighbors=int(nb_neighbors),
                     std_ratio=float(std_ratio),
                 ),
-                workflow_step={
-                    "category": "source",
-                    "op": "apply_statistical_filter",
-                    "title": "统计滤波",
-                    "params": {
-                        "nb_neighbors": int(nb_neighbors),
-                        "std_ratio": float(std_ratio),
-                    },
+                workflow_op="apply_statistical_filter",
+                workflow_params={
+                    "nb_neighbors": int(nb_neighbors),
+                    "std_ratio": float(std_ratio),
                 },
             )
-        if result_clouds is not None:
-            render_before_after(*result_clouds)
+        _render_process_preview_area(
+            st.session_state.source_current,
+            key_suffix="_filter_statistical",
+            apply_button_label="应用滤波结果到当前点云",
+            apply_success_message="已将滤波结果应用到当前点云。",
+            preview_caption="先检查滤波结果，确认后再决定是否更新当前点云。",
+        )
 
     with guided_tab:
         st.caption("导向滤波通过局部邻域均值和协方差构造仿射映射，平滑噪声同时尽量保留几何结构。")
@@ -191,29 +194,30 @@ def render_filter_tab() -> None:
         )
         st.caption("迭代次数：表示重复执行导向滤波的轮数。次数越多降噪越明显，但也更容易破坏表面点的均匀分布。")
         st.caption("多次过滤会进一步降低噪声，但可能导致点在表面上的分布变得不均匀。")
-        result_clouds = None
-        if st.button("应用导向滤波", use_container_width=True, key="btn_filter_guided"):
-            result_clouds = apply_operation(
-                "导向滤波",
-                lambda cloud: apply_guided_filter(
+        if st.button("计算导向滤波", use_container_width=True, key="btn_filter_guided"):
+            _run_process_preview(
+                operation_name="导向滤波",
+                operation_title="导向滤波",
+                operation=lambda cloud: apply_guided_filter(
                     cloud,
                     radius=float(radius),
                     epsilon=float(epsilon),
                     iterations=int(iterations),
                 ),
-                workflow_step={
-                    "category": "source",
-                    "op": "apply_guided_filter",
-                    "title": "导向滤波",
-                    "params": {
-                        "radius": float(radius),
-                        "epsilon": float(epsilon),
-                        "iterations": int(iterations),
-                    },
+                workflow_op="apply_guided_filter",
+                workflow_params={
+                    "radius": float(radius),
+                    "epsilon": float(epsilon),
+                    "iterations": int(iterations),
                 },
             )
-        if result_clouds is not None:
-            render_before_after(*result_clouds)
+        _render_process_preview_area(
+            st.session_state.source_current,
+            key_suffix="_filter_guided",
+            apply_button_label="应用滤波结果到当前点云",
+            apply_success_message="已将滤波结果应用到当前点云。",
+            preview_caption="先检查滤波结果，确认后再决定是否更新当前点云。",
+        )
 
     with radius_tab:
         nb_points = st.number_input(
@@ -232,27 +236,28 @@ def render_filter_tab() -> None:
             format=UI_FLOAT_FORMAT,
             key="filter_radius_value",
         )
-        result_clouds = None
-        if st.button("应用半径滤波", use_container_width=True, key="btn_filter_radius"):
-            result_clouds = apply_operation(
-                "半径滤波",
-                lambda cloud: apply_radius_filter(
+        if st.button("计算半径滤波", use_container_width=True, key="btn_filter_radius"):
+            _run_process_preview(
+                operation_name="半径滤波",
+                operation_title="半径滤波",
+                operation=lambda cloud: apply_radius_filter(
                     cloud,
                     nb_points=int(nb_points),
                     radius=float(radius),
                 ),
-                workflow_step={
-                    "category": "source",
-                    "op": "apply_radius_filter",
-                    "title": "半径滤波",
-                    "params": {
-                        "nb_points": int(nb_points),
-                        "radius": float(radius),
-                    },
+                workflow_op="apply_radius_filter",
+                workflow_params={
+                    "nb_points": int(nb_points),
+                    "radius": float(radius),
                 },
             )
-        if result_clouds is not None:
-            render_before_after(*result_clouds)
+        _render_process_preview_area(
+            st.session_state.source_current,
+            key_suffix="_filter_radius",
+            apply_button_label="应用滤波结果到当前点云",
+            apply_success_message="已将滤波结果应用到当前点云。",
+            preview_caption="先检查滤波结果，确认后再决定是否更新当前点云。",
+        )
 
     with passthrough_tab:
         axis = st.selectbox(
@@ -279,29 +284,30 @@ def render_filter_tab() -> None:
             format=UI_FLOAT_FORMAT,
             key="filter_passthrough_max",
         )
-        result_clouds = None
-        if st.button("应用直通滤波", use_container_width=True, key="btn_filter_passthrough"):
-            result_clouds = apply_operation(
-                "直通滤波",
-                lambda cloud: apply_pass_through_filter(
+        if st.button("计算直通滤波", use_container_width=True, key="btn_filter_passthrough"):
+            _run_process_preview(
+                operation_name="直通滤波",
+                operation_title="直通滤波",
+                operation=lambda cloud: apply_pass_through_filter(
                     cloud,
                     axis=axis,
                     min_value=float(min_value),
                     max_value=float(max_value),
                 ),
-                workflow_step={
-                    "category": "source",
-                    "op": "apply_pass_through_filter",
-                    "title": "直通滤波",
-                    "params": {
-                        "axis": str(axis),
-                        "min_value": float(min_value),
-                        "max_value": float(max_value),
-                    },
+                workflow_op="apply_pass_through_filter",
+                workflow_params={
+                    "axis": str(axis),
+                    "min_value": float(min_value),
+                    "max_value": float(max_value),
                 },
             )
-        if result_clouds is not None:
-            render_before_after(*result_clouds)
+        _render_process_preview_area(
+            st.session_state.source_current,
+            key_suffix="_filter_passthrough",
+            apply_button_label="应用滤波结果到当前点云",
+            apply_success_message="已将滤波结果应用到当前点云。",
+            preview_caption="先检查滤波结果，确认后再决定是否更新当前点云。",
+        )
 
 
 def render_downsample_tab() -> None:
@@ -328,16 +334,19 @@ def render_downsample_tab() -> None:
             key="downsample_voxel_size",
         )
         if st.button("计算体素下采样", use_container_width=True, key="btn_voxel_downsample"):
-            _run_downsample_preview(
+            _run_process_preview(
                 operation_name="体素下采样",
                 operation_title="体素下采样",
                 operation=lambda cloud: apply_voxel_downsample(cloud, voxel_size=float(voxel_size)),
                 workflow_op="apply_voxel_downsample",
                 workflow_params={"voxel_size": float(voxel_size)},
             )
-        _render_downsample_preview_area(
+        _render_process_preview_area(
             st.session_state.source_current,
             key_suffix="_downsample_voxel",
+            apply_button_label="应用下采样结果到当前点云",
+            apply_success_message="已将下采样结果应用到当前点云。",
+            preview_caption="先检查下采样结果，确认后再决定是否更新当前点云。",
         )
 
     with uniform_tab:
@@ -349,7 +358,7 @@ def render_downsample_tab() -> None:
             key="downsample_uniform_every_k",
         )
         if st.button("计算均匀下采样", use_container_width=True, key="btn_uniform_downsample"):
-            _run_downsample_preview(
+            _run_process_preview(
                 operation_name="均匀下采样",
                 operation_title="均匀下采样",
                 operation=lambda cloud: apply_uniform_downsample(
@@ -359,9 +368,12 @@ def render_downsample_tab() -> None:
                 workflow_op="apply_uniform_downsample",
                 workflow_params={"every_k_points": int(every_k_points)},
             )
-        _render_downsample_preview_area(
+        _render_process_preview_area(
             st.session_state.source_current,
             key_suffix="_downsample_uniform",
+            apply_button_label="应用下采样结果到当前点云",
+            apply_success_message="已将下采样结果应用到当前点云。",
+            preview_caption="先检查下采样结果，确认后再决定是否更新当前点云。",
         )
 
     with random_tab:
@@ -374,7 +386,7 @@ def render_downsample_tab() -> None:
             key="downsample_random_ratio",
         )
         if st.button("计算随机下采样", use_container_width=True, key="btn_random_downsample"):
-            _run_downsample_preview(
+            _run_process_preview(
                 operation_name="随机下采样",
                 operation_title="随机下采样",
                 operation=lambda cloud: apply_random_downsample(
@@ -384,9 +396,12 @@ def render_downsample_tab() -> None:
                 workflow_op="apply_random_downsample",
                 workflow_params={"sampling_ratio": float(ratio)},
             )
-        _render_downsample_preview_area(
+        _render_process_preview_area(
             st.session_state.source_current,
             key_suffix="_downsample_random",
+            apply_button_label="应用下采样结果到当前点云",
+            apply_success_message="已将下采样结果应用到当前点云。",
+            preview_caption="先检查下采样结果，确认后再决定是否更新当前点云。",
         )
 
     with fps_tab:
@@ -409,7 +424,7 @@ def render_downsample_tab() -> None:
             key="downsample_fps_random_seed",
         )
         if st.button("计算FPS下采样", use_container_width=True, key="btn_fps_downsample"):
-            _run_downsample_preview(
+            _run_process_preview(
                 operation_name="FPS下采样",
                 operation_title="FPS下采样",
                 operation=lambda cloud: apply_farthest_point_downsample(
@@ -423,9 +438,12 @@ def render_downsample_tab() -> None:
                     "random_seed": int(random_seed),
                 },
             )
-        _render_downsample_preview_area(
+        _render_process_preview_area(
             st.session_state.source_current,
             key_suffix="_downsample_fps",
+            apply_button_label="应用下采样结果到当前点云",
+            apply_success_message="已将下采样结果应用到当前点云。",
+            preview_caption="先检查下采样结果，确认后再决定是否更新当前点云。",
         )
 
     with curvature_tab:
@@ -468,7 +486,7 @@ def render_downsample_tab() -> None:
         )
         st.caption("建议：高曲率区域的 k 不应大于低曲率区域的 k，这样特征区域会保留更多点。")
         if st.button("计算曲率感知下采样", use_container_width=True, key="btn_curvature_downsample"):
-            _run_downsample_preview(
+            _run_process_preview(
                 operation_name="曲率感知下采样",
                 operation_title="曲率感知下采样",
                 operation=lambda cloud: apply_curvature_aware_downsample(
@@ -486,9 +504,12 @@ def render_downsample_tab() -> None:
                     "low_curvature_every_k": int(low_curvature_every_k),
                 },
             )
-        _render_downsample_preview_area(
+        _render_process_preview_area(
             st.session_state.source_current,
             key_suffix="_downsample_curvature",
+            apply_button_label="应用下采样结果到当前点云",
+            apply_success_message="已将下采样结果应用到当前点云。",
+            preview_caption="先检查下采样结果，确认后再决定是否更新当前点云。",
         )
 
 
