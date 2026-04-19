@@ -30,6 +30,7 @@ from utils import (
     apply_curvature_aware_downsample,
     apply_farthest_point_downsample,
     apply_guided_filter,
+    apply_mean_filter,
     apply_pass_through_filter,
     apply_random_downsample,
     apply_radius_filter,
@@ -142,6 +143,12 @@ def _emit_source_step(step: dict[str, Any]) -> list[str]:
             f"radius={_literal(params.get('radius'))}, "
             f"epsilon={_literal(params.get('epsilon'))}, "
             f"iterations={_literal(params.get('iterations', 1))})"
+        )
+    elif op == "apply_mean_filter":
+        lines.append(
+            "    current = apply_mean_filter("
+            "current, "
+            f"radius={_literal(params.get('radius'))})"
         )
     elif op == "apply_radius_filter":
         lines.append(

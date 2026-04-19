@@ -56,6 +56,37 @@ def apply_radius_filter(
     return filtered
 
 
+def apply_mean_filter(
+    point_cloud: o3d.geometry.PointCloud,
+    radius: float,
+) -> o3d.geometry.PointCloud:
+    _ensure_non_empty(point_cloud)
+    if radius <= 0:
+        raise ValueError("radius must be > 0")
+
+    points = np.asarray(point_cloud.points, dtype=np.float64)
+    if points.shape[0] < 3:
+        raise ValueError("Point cloud must contain at least 3 points")
+
+    kdtree = o3d.geometry.KDTreeFlann(point_cloud)
+    filtered_points = points.copy()
+
+    for i in range(points.shape[0]):
+        k, idx, _ = kdtree.search_radius_vector_3d(point_cloud.points[i], radius)
+        if k < 3:
+            continue
+
+        neighbors = points[np.asarray(idx, dtype=np.int32)]
+        filtered_points[i] = np.mean(neighbors, axis=0)
+
+    filtered_cloud = o3d.geometry.PointCloud(point_cloud)
+    filtered_cloud.points = o3d.utility.Vector3dVector(filtered_points)
+    if filtered_cloud.is_empty():
+        raise ValueError("Mean filtering produced an empty cloud.")
+
+    return filtered_cloud
+
+
 def _guided_filter_once(
     point_cloud: o3d.geometry.PointCloud,
     radius: float,
