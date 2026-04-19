@@ -30,6 +30,10 @@ def init_state() -> None:
         "source_mesh_original": None,
         "source_clustered": None,
         "source_cluster_labels": None,
+        "cluster_last_method": None,
+        "cluster_last_params": None,
+        "cluster_last_apply_op": None,
+        "cluster_last_apply_title": None,
         "source_cropped": None,
         "process_preview_cloud": None,
         "process_preview_op": None,
@@ -159,6 +163,10 @@ def clear_registration_workflow_steps() -> None:
 def clear_analysis_state() -> None:
     st.session_state.source_clustered = None
     st.session_state.source_cluster_labels = None
+    st.session_state.cluster_last_method = None
+    st.session_state.cluster_last_params = None
+    st.session_state.cluster_last_apply_op = None
+    st.session_state.cluster_last_apply_title = None
     st.session_state.source_cropped = None
     st.session_state.process_preview_cloud = None
     st.session_state.process_preview_op = None
