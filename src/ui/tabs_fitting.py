@@ -238,6 +238,7 @@ def _render_multi_plane_fit_module() -> None:
         else:
             st.session_state.multi_plane_result_cloud = result.merged_plane_cloud
             st.session_state.multi_plane_remaining_cloud = result.remaining_cloud
+            st.session_state.multi_plane_plane_clouds = result.plane_clouds
             st.session_state.multi_plane_plane_models = [
                 model.tolist() for model in result.plane_models
             ]
@@ -250,9 +251,15 @@ def _render_multi_plane_fit_module() -> None:
 
     result_cloud = st.session_state.multi_plane_result_cloud
     remaining_cloud = st.session_state.multi_plane_remaining_cloud
+    plane_clouds = st.session_state.multi_plane_plane_clouds
     plane_models = st.session_state.multi_plane_plane_models
     plane_sizes = st.session_state.multi_plane_plane_sizes
-    if result_cloud is not None and remaining_cloud is not None and plane_models is not None:
+    if (
+        result_cloud is not None
+        and remaining_cloud is not None
+        and plane_clouds is not None
+        and plane_models is not None
+    ):
         st.plotly_chart(
             build_point_cloud_figure(
                 result_cloud,
@@ -281,6 +288,51 @@ def _render_multi_plane_fit_module() -> None:
                     formatter={"float_kind": lambda x: f"{x: .6f}"},
                 )
             )
+
+            plane_options = [int(i) for i in range(1, len(plane_clouds) + 1)]
+            current_selected_planes = st.session_state.get("multi_plane_selected_planes")
+            if not isinstance(current_selected_planes, list):
+                st.session_state.multi_plane_selected_planes = plane_options[:1]
+
+            select_all_col, clear_col = st.columns(2)
+            with select_all_col:
+                if st.button("全选平面", use_container_width=True, key="btn_multi_plane_select_all"):
+                    st.session_state.multi_plane_selected_planes = plane_options
+                    st.rerun()
+            with clear_col:
+                if st.button("清空选择", use_container_width=True, key="btn_multi_plane_clear_selection"):
+                    st.session_state.multi_plane_selected_planes = []
+                    st.rerun()
+
+            selected_planes = st.multiselect(
+                "选择要显示或应用的平面",
+                options=plane_options,
+                key="multi_plane_selected_planes",
+                help="平面编号从 1 开始，可多选。",
+            )
+
+            if selected_planes:
+                selected_plane_clouds = [plane_clouds[int(pid) - 1] for pid in selected_planes]
+                points_list = [np.asarray(cloud.points) for cloud in selected_plane_clouds]
+                if points_list:
+                    selected_points = np.vstack(points_list)
+                    selected_preview_cloud = clone_point_cloud(result_cloud)
+                    selected_preview_cloud.points = type(result_cloud.points)(selected_points)
+                    if all(cloud.has_colors() for cloud in selected_plane_clouds):
+                        selected_colors = np.vstack([np.asarray(cloud.colors) for cloud in selected_plane_clouds])
+                        selected_preview_cloud.colors = type(result_cloud.colors)(selected_colors)
+                    st.plotly_chart(
+                        build_point_cloud_figure(
+                            selected_preview_cloud,
+                            "所选平面点云预览",
+                        ),
+                        use_container_width=True,
+                    )
+                    st.caption(
+                        "已选平面: "
+                        + ", ".join([str(pid) for pid in selected_planes])
+                        + f" | 点数={int(selected_points.shape[0])}"
+                    )
 
         st.markdown("**更新当前点云**")
         apply_target = st.radio(
@@ -323,6 +375,53 @@ def _render_multi_plane_fit_module() -> None:
                 },
                 success_message=target_message,
             )
+
+        if st.button(
+            "应用所选平面到当前点云",
+            use_container_width=True,
+            key="btn_apply_selected_multi_plane_fit",
+        ):
+            selected_planes = st.session_state.get("multi_plane_selected_planes", [])
+            if not isinstance(selected_planes, list) or len(selected_planes) == 0:
+                st.warning("请先选择至少一个平面。")
+            else:
+                valid_plane_indices = [
+                    int(plane_id) - 1
+                    for plane_id in selected_planes
+                    if 1 <= int(plane_id) <= len(plane_clouds)
+                ]
+                if not valid_plane_indices:
+                    st.warning("所选平面编号无效。")
+                else:
+                    selected_plane_clouds = [plane_clouds[idx] for idx in valid_plane_indices]
+                    points_list = [np.asarray(cloud.points) for cloud in selected_plane_clouds]
+                    selected_points = np.vstack(points_list) if points_list else np.empty((0, 3))
+                    if selected_points.shape[0] == 0:
+                        st.warning("所选平面没有有效点。")
+                    else:
+                        selected_cloud = clone_point_cloud(result_cloud)
+                        selected_cloud.points = type(result_cloud.points)(selected_points)
+                        if all(cloud.has_colors() for cloud in selected_plane_clouds):
+                            selected_colors = np.vstack(
+                                [np.asarray(cloud.colors) for cloud in selected_plane_clouds]
+                            )
+                            selected_cloud.colors = type(result_cloud.colors)(selected_colors)
+                        _apply_cloud_to_current(
+                            cloud=selected_cloud,
+                            op="run_multi_plane_segmentation_select_planes",
+                            title="RANSAC 多平面分割（更新为所选平面）",
+                            params={
+                                "method": str(method),
+                                "distance_threshold": float(distance_threshold),
+                                "ransac_n": int(ransac_n),
+                                "num_iterations": int(num_iterations),
+                                "min_plane_points": int(min_plane_points),
+                                "max_planes": int(max_planes),
+                                "random_seed": int(random_seed),
+                                "selected_planes": [int(pid) for pid in selected_planes],
+                            },
+                            success_message="已将所选平面应用到当前点云。",
+                        )
 
 
 def _render_line_fit_module() -> None:

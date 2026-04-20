@@ -363,6 +363,21 @@ def _emit_source_step(step: dict[str, Any]) -> list[str]:
             f"min_points={_literal(params.get('min_points'))})"
         )
         lines.append("    current = _select_non_noise(current, _dbscan_labels)")
+    elif op == "run_dbscan_clustering_select_clusters":
+        lines.append(
+            "    _dbscan_colored, _dbscan_labels, _ = run_dbscan_clustering("
+            "current, "
+            f"eps={_literal(params.get('eps'))}, "
+            f"min_points={_literal(params.get('min_points'))})"
+        )
+        lines.append(
+            f"    _selected_clusters = np.asarray({_literal(params.get('selected_clusters', []))}, dtype=np.int32) - 1"
+        )
+        lines.append("    _selected_mask = np.isin(_dbscan_labels, _selected_clusters)")
+        lines.append("    _selected_indices = np.flatnonzero(_selected_mask).astype(np.int32)")
+        lines.append("    if _selected_indices.size == 0:")
+        lines.append("        raise ValueError('No selected cluster points found.')")
+        lines.append("    current = current.select_by_index(_selected_indices.tolist())")
     elif op == "run_kmeans_clustering_select_all":
         lines.append(
             "    _kmeans_result = run_kmeans_clustering("
@@ -373,6 +388,23 @@ def _emit_source_step(step: dict[str, Any]) -> list[str]:
             f"random_seed={_literal(params.get('random_seed'))})"
         )
         lines.append("    current = _select_non_noise(current, _kmeans_result.labels)")
+    elif op == "run_kmeans_clustering_select_clusters":
+        lines.append(
+            "    _kmeans_result = run_kmeans_clustering("
+            "current, "
+            f"k={_literal(params.get('k'))}, "
+            f"max_iterations={_literal(params.get('max_iterations'))}, "
+            f"tolerance={_literal(params.get('tolerance'))}, "
+            f"random_seed={_literal(params.get('random_seed'))})"
+        )
+        lines.append(
+            f"    _selected_clusters = np.asarray({_literal(params.get('selected_clusters', []))}, dtype=np.int32) - 1"
+        )
+        lines.append("    _selected_mask = np.isin(_kmeans_result.labels, _selected_clusters)")
+        lines.append("    _selected_indices = np.flatnonzero(_selected_mask).astype(np.int32)")
+        lines.append("    if _selected_indices.size == 0:")
+        lines.append("        raise ValueError('No selected cluster points found.')")
+        lines.append("    current = current.select_by_index(_selected_indices.tolist())")
     elif op == "run_euclidean_clustering_select_non_noise":
         lines.append(
             "    _euclid_result = run_euclidean_clustering("
@@ -382,6 +414,22 @@ def _emit_source_step(step: dict[str, Any]) -> list[str]:
             f"max_cluster_size={_literal(params.get('max_cluster_size'))})"
         )
         lines.append("    current = _select_non_noise(current, _euclid_result.labels)")
+    elif op == "run_euclidean_clustering_select_clusters":
+        lines.append(
+            "    _euclid_result = run_euclidean_clustering("
+            "current, "
+            f"tolerance={_literal(params.get('tolerance'))}, "
+            f"min_cluster_size={_literal(params.get('min_cluster_size'))}, "
+            f"max_cluster_size={_literal(params.get('max_cluster_size'))})"
+        )
+        lines.append(
+            f"    _selected_clusters = np.asarray({_literal(params.get('selected_clusters', []))}, dtype=np.int32) - 1"
+        )
+        lines.append("    _selected_mask = np.isin(_euclid_result.labels, _selected_clusters)")
+        lines.append("    _selected_indices = np.flatnonzero(_selected_mask).astype(np.int32)")
+        lines.append("    if _selected_indices.size == 0:")
+        lines.append("        raise ValueError('No selected cluster points found.')")
+        lines.append("    current = current.select_by_index(_selected_indices.tolist())")
     elif op == "run_fast_euclidean_clustering_select_non_noise":
         lines.append(
             "    _fast_euclid_result = run_fast_euclidean_clustering("
@@ -392,6 +440,57 @@ def _emit_source_step(step: dict[str, Any]) -> list[str]:
             f"max_cluster_size={_literal(params.get('max_cluster_size'))})"
         )
         lines.append("    current = _select_non_noise(current, _fast_euclid_result.labels)")
+    elif op == "run_fast_euclidean_clustering_select_clusters":
+        lines.append(
+            "    _fast_euclid_result = run_fast_euclidean_clustering("
+            "current, "
+            f"tolerance={_literal(params.get('tolerance'))}, "
+            f"max_n={_literal(params.get('max_n'))}, "
+            f"min_cluster_size={_literal(params.get('min_cluster_size'))}, "
+            f"max_cluster_size={_literal(params.get('max_cluster_size'))})"
+        )
+        lines.append(
+            f"    _selected_clusters = np.asarray({_literal(params.get('selected_clusters', []))}, dtype=np.int32) - 1"
+        )
+        lines.append("    _selected_mask = np.isin(_fast_euclid_result.labels, _selected_clusters)")
+        lines.append("    _selected_indices = np.flatnonzero(_selected_mask).astype(np.int32)")
+        lines.append("    if _selected_indices.size == 0:")
+        lines.append("        raise ValueError('No selected cluster points found.')")
+        lines.append("    current = current.select_by_index(_selected_indices.tolist())")
+    elif op == "run_multi_plane_segmentation_select_planes":
+        lines.append(
+            "    _multi_plane_result = run_multi_plane_segmentation("
+            "current, "
+            f"method={_literal(params.get('method', 'open3d'))}, "
+            f"distance_threshold={_literal(params.get('distance_threshold'))}, "
+            f"ransac_n={_literal(params.get('ransac_n'))}, "
+            f"num_iterations={_literal(params.get('num_iterations'))}, "
+            f"min_plane_points={_literal(params.get('min_plane_points'))}, "
+            f"max_planes={_literal(params.get('max_planes'))}, "
+            f"random_seed={_literal(params.get('random_seed', 42))})"
+        )
+        lines.append(
+            f"    _selected_planes = np.asarray({_literal(params.get('selected_planes', []))}, dtype=np.int32) - 1"
+        )
+        lines.append(
+            "    _valid_plane_indices = [int(pid) for pid in _selected_planes.tolist() if 0 <= int(pid) < len(_multi_plane_result.plane_clouds)]"
+        )
+        lines.append("    if not _valid_plane_indices:")
+        lines.append("        raise ValueError('No selected planes found.')")
+        lines.append("    _selected_clouds = [_multi_plane_result.plane_clouds[idx] for idx in _valid_plane_indices]")
+        lines.append("    _selected_points = [np.asarray(cloud.points) for cloud in _selected_clouds]")
+        lines.append("    _merged_points = np.vstack(_selected_points) if _selected_points else np.empty((0, 3), dtype=np.float64)")
+        lines.append("    if _merged_points.shape[0] == 0:")
+        lines.append("        raise ValueError('No selected plane points found.')")
+        lines.append("    _selected_current = o3d.geometry.PointCloud()")
+        lines.append("    _selected_current.points = o3d.utility.Vector3dVector(_merged_points)")
+        lines.append("    if all(cloud.has_colors() for cloud in _selected_clouds):")
+        lines.append("        _merged_colors = np.vstack([np.asarray(cloud.colors) for cloud in _selected_clouds])")
+        lines.append("        _selected_current.colors = o3d.utility.Vector3dVector(_merged_colors)")
+        lines.append("    if all(cloud.has_normals() for cloud in _selected_clouds):")
+        lines.append("        _merged_normals = np.vstack([np.asarray(cloud.normals) for cloud in _selected_clouds])")
+        lines.append("        _selected_current.normals = o3d.utility.Vector3dVector(_merged_normals)")
+        lines.append("    current = _selected_current")
     return lines
 
 

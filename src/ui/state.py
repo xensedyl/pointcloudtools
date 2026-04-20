@@ -34,6 +34,8 @@ def init_state() -> None:
         "cluster_last_params": None,
         "cluster_last_apply_op": None,
         "cluster_last_apply_title": None,
+        "cluster_last_apply_selected_op": None,
+        "cluster_last_apply_selected_title": None,
         "source_cropped": None,
         "process_preview_cloud": None,
         "process_preview_op": None,
@@ -52,6 +54,7 @@ def init_state() -> None:
         "line_point": None,
         "multi_plane_result_cloud": None,
         "multi_plane_remaining_cloud": None,
+        "multi_plane_plane_clouds": None,
         "multi_plane_plane_models": None,
         "multi_plane_plane_sizes": None,
         "region_growing_result_cloud": None,
@@ -178,6 +181,8 @@ def clear_analysis_state() -> None:
     st.session_state.cluster_last_params = None
     st.session_state.cluster_last_apply_op = None
     st.session_state.cluster_last_apply_title = None
+    st.session_state.cluster_last_apply_selected_op = None
+    st.session_state.cluster_last_apply_selected_title = None
     st.session_state.source_cropped = None
     st.session_state.process_preview_cloud = None
     st.session_state.process_preview_op = None
@@ -196,6 +201,7 @@ def clear_analysis_state() -> None:
     st.session_state.line_point = None
     st.session_state.multi_plane_result_cloud = None
     st.session_state.multi_plane_remaining_cloud = None
+    st.session_state.multi_plane_plane_clouds = None
     st.session_state.multi_plane_plane_models = None
     st.session_state.multi_plane_plane_sizes = None
     st.session_state.region_growing_result_cloud = None

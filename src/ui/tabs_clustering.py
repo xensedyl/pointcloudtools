@@ -30,6 +30,8 @@ def _store_cluster_result(
     params: dict[str, int | float],
     apply_op: str,
     apply_title: str,
+    apply_selected_op: str,
+    apply_selected_title: str,
 ) -> None:
     st.session_state.source_clustered = clustered
     st.session_state.source_cluster_labels = labels
@@ -38,6 +40,8 @@ def _store_cluster_result(
     st.session_state.cluster_last_params = params
     st.session_state.cluster_last_apply_op = apply_op
     st.session_state.cluster_last_apply_title = apply_title
+    st.session_state.cluster_last_apply_selected_op = apply_selected_op
+    st.session_state.cluster_last_apply_selected_title = apply_selected_title
 
 
 def _render_cluster_apply_area(
@@ -58,7 +62,52 @@ def _render_cluster_apply_area(
         return
 
     st.markdown("**更新当前点云**")
-    st.caption("先查看聚类结果，再决定是否将本次聚类结果应用到当前点云。")
+    st.caption("先查看聚类结果，再决定应用全部有效簇或只应用所选簇。")
+
+    valid_labels = np.unique(np.asarray(labels, dtype=np.int32))
+    valid_labels = valid_labels[valid_labels >= 0]
+    cluster_options = [int(cluster_id) + 1 for cluster_id in valid_labels.tolist()]
+    if cluster_options:
+        selected_key = f"cluster_selected_labels_{method}"
+        current_selected = st.session_state.get(selected_key)
+        if not isinstance(current_selected, list):
+            st.session_state[selected_key] = cluster_options[:1]
+
+        select_all_col, clear_col = st.columns(2)
+        with select_all_col:
+            if st.button("全选簇", use_container_width=True, key=f"btn_cluster_select_all_{method}"):
+                st.session_state[selected_key] = cluster_options
+                st.rerun()
+        with clear_col:
+            if st.button("清空选择", use_container_width=True, key=f"btn_cluster_clear_selection_{method}"):
+                st.session_state[selected_key] = []
+                st.rerun()
+
+        selected_clusters = st.multiselect(
+            "选择要应用的簇",
+            options=cluster_options,
+            key=selected_key,
+            help="簇编号从 1 开始，可多选。",
+        )
+        if selected_clusters:
+            selected_cluster_labels = np.asarray(selected_clusters, dtype=np.int32) - 1
+            selected_mask = np.isin(np.asarray(labels, dtype=np.int32), selected_cluster_labels)
+            selected_indices = np.flatnonzero(selected_mask).astype(np.int32)
+            if selected_indices.size > 0:
+                st.caption(
+                    "已选簇: "
+                    + ", ".join([str(cluster_id) for cluster_id in selected_clusters])
+                    + f" | 点数={int(selected_indices.size)}"
+                )
+                selected_cloud = source_current.select_by_index(selected_indices.tolist())
+                st.plotly_chart(
+                    build_point_cloud_figure(selected_cloud, "所选簇点云预览"),
+                    use_container_width=True,
+                )
+            else:
+                st.warning("当前所选簇没有有效点。")
+        else:
+            st.info("可在这里选择一个或多个簇，再应用到当前点云。")
 
     if st.button(button_label, use_container_width=True, key=button_key):
         selected_indices = np.flatnonzero(labels >= 0).astype(np.int32)
@@ -84,6 +133,41 @@ def _render_cluster_apply_area(
             )
 
         st.success(success_message)
+        st.rerun()
+
+    selected_key = f"cluster_selected_labels_{method}"
+    if st.button("应用所选簇到当前点云", use_container_width=True, key=f"{button_key}_selected"):
+        selected_clusters = st.session_state.get(selected_key, [])
+        if not isinstance(selected_clusters, list) or len(selected_clusters) == 0:
+            st.warning("请先选择至少一个簇。")
+            return
+
+        selected_cluster_labels = np.asarray(selected_clusters, dtype=np.int32) - 1
+        selected_mask = np.isin(np.asarray(labels, dtype=np.int32), selected_cluster_labels)
+        selected_indices = np.flatnonzero(selected_mask).astype(np.int32)
+        if selected_indices.size == 0:
+            st.warning("所选簇没有有效点。")
+            return
+
+        params = dict(st.session_state.cluster_last_params or {})
+        params["selected_clusters"] = [int(cluster_id) for cluster_id in selected_clusters]
+        apply_op = st.session_state.cluster_last_apply_selected_op
+        apply_title = st.session_state.cluster_last_apply_selected_title
+
+        selected_cloud = source_current.select_by_index(selected_indices.tolist())
+        st.session_state.source_current = clone_point_cloud(selected_cloud)
+        clear_analysis_state()
+        clear_registration_state()
+
+        if apply_op:
+            record_workflow_step(
+                category="source",
+                op=apply_op,
+                title=apply_title,
+                params=params,
+            )
+
+        st.success(f"已将所选簇应用到当前点云（簇: {selected_clusters}）。")
         st.rerun()
 
 
@@ -133,6 +217,8 @@ def _render_dbscan_module(source_current) -> None:
                 },
                 apply_op="run_dbscan_clustering_select_non_noise",
                 apply_title="DBSCAN 聚类（保留有效簇）",
+                apply_selected_op="run_dbscan_clustering_select_clusters",
+                apply_selected_title="DBSCAN 聚类（更新为所选簇）",
             )
             noise_ratio = float(np.mean(labels < 0)) if labels.size else 0.0
             st.success(
@@ -215,6 +301,8 @@ def _render_kmeans_module(source_current) -> None:
                 },
                 apply_op="run_kmeans_clustering_select_all",
                 apply_title="KMeans 聚类（更新为聚类结果点集）",
+                apply_selected_op="run_kmeans_clustering_select_clusters",
+                apply_selected_title="KMeans 聚类（更新为所选簇）",
             )
             st.success(
                 f"KMeans 完成: 簇数={result.num_clusters}, "
@@ -293,6 +381,8 @@ def _render_euclidean_module(source_current) -> None:
                 },
                 apply_op="run_euclidean_clustering_select_non_noise",
                 apply_title="欧式聚类（保留有效簇）",
+                apply_selected_op="run_euclidean_clustering_select_clusters",
+                apply_selected_title="欧式聚类（更新为所选簇）",
             )
 
             noise_ratio = float(np.mean(result.labels < 0)) if result.labels.size else 0.0
@@ -391,6 +481,8 @@ def _render_fast_euclidean_module(source_current) -> None:
                 },
                 apply_op="run_fast_euclidean_clustering_select_non_noise",
                 apply_title="快速欧式聚类（保留有效簇）",
+                apply_selected_op="run_fast_euclidean_clustering_select_clusters",
+                apply_selected_title="快速欧式聚类（更新为所选簇）",
             )
 
             noise_ratio = float(np.mean(result.labels < 0)) if result.labels.size else 0.0
