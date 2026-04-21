@@ -2,6 +2,8 @@
 
 提供功能：
 - 平面拟合：基于 RANSAC 的平面分割，输出平面方程 (ax+by+cz+d=0) 及内点/外点
+- 平面拟合：基于 PCA 最小二乘的平面估计，输出平面方程及阈值内点/外点
+- 平面拟合：基于 SVD 最小二乘的平面估计，输出平面方程及阈值内点/外点
 - 多平面分割：基于 RANSAC 反复提取多个平面，输出每个平面及剩余点云
 - 空间直线拟合：基于 RANSAC 的 3D 直线检测，输出方向、过线点及内点/外点
 - 球体拟合：基于 RANSAC 的球面检测，输出球心、半径及内点/外点
@@ -96,6 +98,111 @@ def run_plane_segmentation(
 
     return PlaneFitResult(
         plane_model=np.asarray(plane_model, dtype=float),
+        inlier_indices=inlier_indices,
+        inlier_ratio=inlier_ratio,
+        inlier_cloud=inlier_cloud,
+        outlier_cloud=outlier_cloud,
+    )
+
+
+def run_plane_least_squares_pca(
+    point_cloud: o3d.geometry.PointCloud,
+    distance_threshold: float,
+) -> PlaneFitResult:
+    """Fit plane via PCA least-squares and split inliers by distance threshold."""
+    if point_cloud.is_empty():
+        raise ValueError("Point cloud is empty.")
+    if distance_threshold <= 0:
+        raise ValueError("distance_threshold must be > 0")
+
+    points = np.asarray(point_cloud.points, dtype=np.float64)
+    if points.shape[0] < 3:
+        raise ValueError("At least 3 points are required for PCA plane fitting.")
+
+    center, covariance = point_cloud.compute_mean_and_covariance()
+    covariance = np.asarray(covariance, dtype=np.float64)
+    if covariance.shape != (3, 3):
+        raise ValueError("Invalid covariance matrix for PCA plane fitting.")
+
+    try:
+        u, _, _ = np.linalg.svd(covariance)
+    except np.linalg.LinAlgError as exc:
+        raise ValueError(f"PCA plane fitting failed: {exc}") from exc
+
+    normal = np.asarray(u[:, 2], dtype=np.float64)
+    normal_norm = float(np.linalg.norm(normal))
+    if normal_norm <= 1e-12:
+        raise ValueError("Degenerate normal in PCA plane fitting.")
+    normal = normal / normal_norm
+
+    center = np.asarray(center, dtype=np.float64)
+    d = -float(np.dot(normal, center))
+    plane_model = np.asarray([normal[0], normal[1], normal[2], d], dtype=np.float64)
+
+    distances = np.abs(points @ normal + d)
+    inlier_indices = np.flatnonzero(distances <= distance_threshold).astype(np.int32)
+    if inlier_indices.size == 0:
+        raise ValueError(
+            "No points found near PCA-fitted plane. Try increasing distance_threshold."
+        )
+
+    inlier_cloud = point_cloud.select_by_index(inlier_indices.tolist())
+    outlier_cloud = point_cloud.select_by_index(inlier_indices.tolist(), invert=True)
+    inlier_ratio = float(inlier_indices.size / max(1, points.shape[0]))
+
+    return PlaneFitResult(
+        plane_model=plane_model,
+        inlier_indices=inlier_indices,
+        inlier_ratio=inlier_ratio,
+        inlier_cloud=inlier_cloud,
+        outlier_cloud=outlier_cloud,
+    )
+
+
+def run_plane_least_squares_svd(
+    point_cloud: o3d.geometry.PointCloud,
+    distance_threshold: float,
+) -> PlaneFitResult:
+    """Fit plane via centered-point SVD least-squares and split by distance threshold."""
+    if point_cloud.is_empty():
+        raise ValueError("Point cloud is empty.")
+    if distance_threshold <= 0:
+        raise ValueError("distance_threshold must be > 0")
+
+    points = np.asarray(point_cloud.points, dtype=np.float64)
+    if points.shape[0] < 3:
+        raise ValueError("At least 3 points are required for SVD plane fitting.")
+
+    center = np.asarray(point_cloud.get_center(), dtype=np.float64)
+    centered = points - center
+
+    try:
+        _, _, vh = np.linalg.svd(centered, full_matrices=False)
+    except np.linalg.LinAlgError as exc:
+        raise ValueError(f"SVD plane fitting failed: {exc}") from exc
+
+    normal = np.asarray(vh[-1], dtype=np.float64)
+    normal_norm = float(np.linalg.norm(normal))
+    if normal_norm <= 1e-12:
+        raise ValueError("Degenerate normal in SVD plane fitting.")
+    normal = normal / normal_norm
+
+    d = -float(np.dot(normal, center))
+    plane_model = np.asarray([normal[0], normal[1], normal[2], d], dtype=np.float64)
+
+    distances = np.abs(points @ normal + d)
+    inlier_indices = np.flatnonzero(distances <= distance_threshold).astype(np.int32)
+    if inlier_indices.size == 0:
+        raise ValueError(
+            "No points found near SVD-fitted plane. Try increasing distance_threshold."
+        )
+
+    inlier_cloud = point_cloud.select_by_index(inlier_indices.tolist())
+    outlier_cloud = point_cloud.select_by_index(inlier_indices.tolist(), invert=True)
+    inlier_ratio = float(inlier_indices.size / max(1, points.shape[0]))
+
+    return PlaneFitResult(
+        plane_model=plane_model,
         inlier_indices=inlier_indices,
         inlier_ratio=inlier_ratio,
         inlier_cloud=inlier_cloud,

@@ -13,6 +13,8 @@ from utils import (
     point_clouds_to_zip_bytes,
     run_line_segmentation,
     run_multi_plane_segmentation,
+    run_plane_least_squares_pca,
+    run_plane_least_squares_svd,
     run_plane_segmentation,
     run_region_growing_segmentation,
     run_sphere_segmentation,
@@ -66,7 +68,19 @@ def _render_plane_fit_module() -> None:
         st.info("请先加载源点云。")
         return
 
-    st.caption("使用 RANSAC 拟合点云中的主平面，并区分平面内点与外点。")
+    method = st.selectbox(
+        "平面拟合方法",
+        options=["ransac", "pca_lsq", "svd_lsq"],
+        format_func=lambda x: (
+            "RANSAC 平面分割"
+            if x == "ransac"
+            else ("PCA 最小二乘平面拟合" if x == "pca_lsq" else "SVD 最小二乘平面拟合")
+        ),
+        key="plane_fit_method",
+    )
+    st.caption(
+        "RANSAC 适合含离群点场景；PCA/SVD 最小二乘适合单主平面且噪声较小场景。"
+    )
 
     distance_threshold = st.number_input(
         "距离阈值",
@@ -77,23 +91,38 @@ def _render_plane_fit_module() -> None:
         format=UI_FLOAT_FORMAT,
         key="plane_distance_threshold",
     )
-    ransac_n = st.number_input("ransac_n", min_value=3, max_value=64, value=3)
-    num_iterations = st.number_input(
-        "迭代次数",
-        min_value=10,
-        max_value=200000000,
-        value=1000,
-        step=10,
-    )
+    if method == "ransac":
+        ransac_n = st.number_input("ransac_n", min_value=3, max_value=64, value=3)
+        num_iterations = st.number_input(
+            "迭代次数",
+            min_value=10,
+            max_value=200000000,
+            value=1000,
+            step=10,
+        )
+    else:
+        ransac_n = 3
+        num_iterations = 0
 
     if st.button("计算平面拟合", use_container_width=True, key="btn_run_plane_fit"):
         try:
-            result = run_plane_segmentation(
-                source_current,
-                distance_threshold=float(distance_threshold),
-                ransac_n=int(ransac_n),
-                num_iterations=int(num_iterations),
-            )
+            if method == "ransac":
+                result = run_plane_segmentation(
+                    source_current,
+                    distance_threshold=float(distance_threshold),
+                    ransac_n=int(ransac_n),
+                    num_iterations=int(num_iterations),
+                )
+            elif method == "pca_lsq":
+                result = run_plane_least_squares_pca(
+                    source_current,
+                    distance_threshold=float(distance_threshold),
+                )
+            else:
+                result = run_plane_least_squares_svd(
+                    source_current,
+                    distance_threshold=float(distance_threshold),
+                )
         except ValueError as exc:
             st.error(f"平面拟合失败: {exc}")
         else:
@@ -103,7 +132,8 @@ def _render_plane_fit_module() -> None:
 
             a, b, c, d = result.plane_model.tolist()
             st.success(
-                f"平面拟合完成: inlier_ratio={result.inlier_ratio * 100:.2f}% "
+                f"平面拟合完成 ({'RANSAC' if method == 'ransac' else ('PCA最小二乘' if method == 'pca_lsq' else 'SVD最小二乘')}): "
+                f"inlier_ratio={result.inlier_ratio * 100:.2f}% "
                 f"| 模型: {a:.5f}x + {b:.5f}y + {c:.5f}z + {d:.5f} = 0"
             )
 
@@ -124,12 +154,23 @@ def _render_plane_fit_module() -> None:
         if st.button("应用平面内点到当前点云", use_container_width=True, key="btn_apply_plane_fit"):
             _apply_cloud_to_current(
                 cloud=inlier_cloud,
-                op="run_plane_segmentation",
-                title="平面拟合（更新为平面内点）",
+                op=(
+                    "run_plane_segmentation"
+                    if method == "ransac"
+                    else ("run_plane_least_squares_pca" if method == "pca_lsq" else "run_plane_least_squares_svd")
+                ),
+                title=(
+                    "平面拟合（RANSAC，更新为平面内点）"
+                    if method == "ransac"
+                    else (
+                        "平面拟合（PCA最小二乘，更新为平面内点）"
+                        if method == "pca_lsq"
+                        else "平面拟合（SVD最小二乘，更新为平面内点）"
+                    )
+                ),
                 params={
+                    "method": str(method),
                     "distance_threshold": float(distance_threshold),
-                    "ransac_n": int(ransac_n),
-                    "num_iterations": int(num_iterations),
                     "select": "inlier",
                 },
                 success_message="已将平面内点应用到当前点云。",

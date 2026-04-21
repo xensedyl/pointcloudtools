@@ -50,6 +50,8 @@ from utils import (
     run_kmeans_clustering,
     run_line_segmentation,
     run_multi_plane_segmentation,
+    run_plane_least_squares_pca,
+    run_plane_least_squares_svd,
     run_normal_estimation,
     run_plane_segmentation,
     run_region_growing_segmentation,
@@ -213,12 +215,33 @@ def _emit_source_step(step: dict[str, Any]) -> list[str]:
             f"z_min={_literal(params.get('z_min'))}, z_max={_literal(params.get('z_max'))})"
         )
     elif op == "run_plane_segmentation":
+        if params.get("method") == "pca_lsq":
+            lines.append(
+                "    _plane_result = run_plane_least_squares_pca("
+                "current, "
+                f"distance_threshold={_literal(params.get('distance_threshold'))})"
+            )
+        else:
+            lines.append(
+                "    _plane_result = run_plane_segmentation("
+                "current, "
+                f"distance_threshold={_literal(params.get('distance_threshold'))}, "
+                f"ransac_n={_literal(params.get('ransac_n'))}, "
+                f"num_iterations={_literal(params.get('num_iterations'))})"
+            )
+        lines.append("    current = _plane_result.inlier_cloud")
+    elif op == "run_plane_least_squares_pca":
         lines.append(
-            "    _plane_result = run_plane_segmentation("
+            "    _plane_result = run_plane_least_squares_pca("
             "current, "
-            f"distance_threshold={_literal(params.get('distance_threshold'))}, "
-            f"ransac_n={_literal(params.get('ransac_n'))}, "
-            f"num_iterations={_literal(params.get('num_iterations'))})"
+            f"distance_threshold={_literal(params.get('distance_threshold'))})"
+        )
+        lines.append("    current = _plane_result.inlier_cloud")
+    elif op == "run_plane_least_squares_svd":
+        lines.append(
+            "    _plane_result = run_plane_least_squares_svd("
+            "current, "
+            f"distance_threshold={_literal(params.get('distance_threshold'))})"
         )
         lines.append("    current = _plane_result.inlier_cloud")
     elif op == "run_multi_plane_segmentation":
