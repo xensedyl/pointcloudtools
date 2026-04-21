@@ -55,6 +55,7 @@ def init_state() -> None:
         "multi_plane_result_cloud": None,
         "multi_plane_remaining_cloud": None,
         "multi_plane_plane_clouds": None,
+        "multi_plane_plane_indices": None,
         "multi_plane_plane_models": None,
         "multi_plane_plane_sizes": None,
         "region_growing_result_cloud": None,
@@ -202,6 +203,7 @@ def clear_analysis_state() -> None:
     st.session_state.multi_plane_result_cloud = None
     st.session_state.multi_plane_remaining_cloud = None
     st.session_state.multi_plane_plane_clouds = None
+    st.session_state.multi_plane_plane_indices = None
     st.session_state.multi_plane_plane_models = None
     st.session_state.multi_plane_plane_sizes = None
     st.session_state.region_growing_result_cloud = None

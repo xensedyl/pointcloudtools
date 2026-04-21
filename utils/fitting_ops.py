@@ -55,6 +55,7 @@ class LineFitResult:
 class MultiPlaneSegmentationResult:
     plane_models: list[np.ndarray]
     plane_clouds: list[o3d.geometry.PointCloud]
+    plane_indices: list[np.ndarray]
     merged_plane_cloud: o3d.geometry.PointCloud
     remaining_cloud: o3d.geometry.PointCloud
     plane_sizes: np.ndarray
@@ -464,8 +465,10 @@ def run_multi_plane_segmentation(
         raise ValueError("method must be 'open3d' or 'pyransac3d'")
 
     remaining_cloud = o3d.geometry.PointCloud(point_cloud)
+    remaining_original_indices = np.arange(len(point_cloud.points), dtype=np.int32)
     plane_models: list[np.ndarray] = []
     plane_clouds: list[o3d.geometry.PointCloud] = []
+    plane_indices: list[np.ndarray] = []
     plane_sizes: list[int] = []
     rng = np.random.default_rng(random_seed)
 
@@ -489,14 +492,19 @@ def run_multi_plane_segmentation(
         if inlier_indices.size < min_plane_points:
             break
 
+        original_inlier_indices = remaining_original_indices[inlier_indices]
         plane_cloud = remaining_cloud.select_by_index(inlier_indices.tolist())
         color = rng.uniform(0.0, 1.0, size=3)
         plane_cloud.paint_uniform_color(color.tolist())
 
         plane_models.append(np.asarray(plane_model, dtype=float))
         plane_clouds.append(plane_cloud)
+        plane_indices.append(original_inlier_indices.astype(np.int32, copy=True))
         plane_sizes.append(int(inlier_indices.size))
         remaining_cloud = remaining_cloud.select_by_index(inlier_indices.tolist(), invert=True)
+        keep_mask = np.ones(remaining_original_indices.shape[0], dtype=bool)
+        keep_mask[inlier_indices] = False
+        remaining_original_indices = remaining_original_indices[keep_mask]
 
     if not plane_clouds:
         raise ValueError("No planes detected. Try increasing distance_threshold or lowering min_plane_points.")
@@ -506,6 +514,7 @@ def run_multi_plane_segmentation(
     return MultiPlaneSegmentationResult(
         plane_models=plane_models,
         plane_clouds=plane_clouds,
+        plane_indices=plane_indices,
         merged_plane_cloud=merged_plane_cloud,
         remaining_cloud=remaining_cloud,
         plane_sizes=np.asarray(plane_sizes, dtype=np.int32),

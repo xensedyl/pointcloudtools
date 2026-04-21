@@ -259,7 +259,11 @@ def _emit_source_step(step: dict[str, Any]) -> list[str]:
         if params.get("select") == "remaining":
             lines.append("    current = _multi_plane_result.remaining_cloud")
         else:
-            lines.append("    current = _multi_plane_result.merged_plane_cloud")
+            lines.append("    _plane_idx_list = [np.asarray(idx, dtype=np.int32) for idx in _multi_plane_result.plane_indices]")
+            lines.append("    _selected_indices = np.unique(np.concatenate(_plane_idx_list)).astype(np.int32) if _plane_idx_list else np.empty((0,), dtype=np.int32)")
+            lines.append("    if _selected_indices.size == 0:")
+            lines.append("        raise ValueError('No plane points found.')")
+            lines.append("    current = current.select_by_index(_selected_indices.tolist())")
     elif op == "run_line_segmentation":
         lines.append(
             "    _line_result = run_line_segmentation("
@@ -353,7 +357,10 @@ def _emit_source_step(step: dict[str, Any]) -> list[str]:
             f"gamma_21={_literal(params.get('gamma_21', 0.8))}, "
             f"gamma_32={_literal(params.get('gamma_32', 0.5))})"
         )
-        lines.append("    current = _iss_result.keypoint_cloud")
+        lines.append("    _selected_indices = np.asarray(_iss_result.keypoint_indices, dtype=np.int32)")
+        lines.append("    if _selected_indices.size == 0:")
+        lines.append("        raise ValueError('No ISS keypoints found.')")
+        lines.append("    current = current.select_by_index(_selected_indices.tolist())")
     elif op == "run_normal_angle_keypoints":
         lines.append(
             "    _normal_angle_result = run_normal_angle_keypoints("
@@ -361,7 +368,10 @@ def _emit_source_step(step: dict[str, Any]) -> list[str]:
             f"knn_num={_literal(params.get('knn_num', 10))}, "
             f"angle_threshold_deg={_literal(params.get('angle_threshold_deg', 16.0))})"
         )
-        lines.append("    current = _normal_angle_result.keypoint_cloud")
+        lines.append("    _selected_indices = np.asarray(_normal_angle_result.keypoint_indices, dtype=np.int32)")
+        lines.append("    if _selected_indices.size == 0:")
+        lines.append("        raise ValueError('No normal-angle keypoints found.')")
+        lines.append("    current = current.select_by_index(_selected_indices.tolist())")
     elif op == "segment_by_curvature_range":
         lines.append(
             "    _curvature_result = run_surface_curvature("
@@ -500,20 +510,11 @@ def _emit_source_step(step: dict[str, Any]) -> list[str]:
         )
         lines.append("    if not _valid_plane_indices:")
         lines.append("        raise ValueError('No selected planes found.')")
-        lines.append("    _selected_clouds = [_multi_plane_result.plane_clouds[idx] for idx in _valid_plane_indices]")
-        lines.append("    _selected_points = [np.asarray(cloud.points) for cloud in _selected_clouds]")
-        lines.append("    _merged_points = np.vstack(_selected_points) if _selected_points else np.empty((0, 3), dtype=np.float64)")
-        lines.append("    if _merged_points.shape[0] == 0:")
+        lines.append("    _selected_idx_arrays = [np.asarray(_multi_plane_result.plane_indices[idx], dtype=np.int32) for idx in _valid_plane_indices]")
+        lines.append("    _selected_indices = np.unique(np.concatenate(_selected_idx_arrays)).astype(np.int32) if _selected_idx_arrays else np.empty((0,), dtype=np.int32)")
+        lines.append("    if _selected_indices.size == 0:")
         lines.append("        raise ValueError('No selected plane points found.')")
-        lines.append("    _selected_current = o3d.geometry.PointCloud()")
-        lines.append("    _selected_current.points = o3d.utility.Vector3dVector(_merged_points)")
-        lines.append("    if all(cloud.has_colors() for cloud in _selected_clouds):")
-        lines.append("        _merged_colors = np.vstack([np.asarray(cloud.colors) for cloud in _selected_clouds])")
-        lines.append("        _selected_current.colors = o3d.utility.Vector3dVector(_merged_colors)")
-        lines.append("    if all(cloud.has_normals() for cloud in _selected_clouds):")
-        lines.append("        _merged_normals = np.vstack([np.asarray(cloud.normals) for cloud in _selected_clouds])")
-        lines.append("        _selected_current.normals = o3d.utility.Vector3dVector(_merged_normals)")
-        lines.append("    current = _selected_current")
+        lines.append("    current = current.select_by_index(_selected_indices.tolist())")
     return lines
 
 

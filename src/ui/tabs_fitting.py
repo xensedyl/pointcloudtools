@@ -280,6 +280,7 @@ def _render_multi_plane_fit_module() -> None:
             st.session_state.multi_plane_result_cloud = result.merged_plane_cloud
             st.session_state.multi_plane_remaining_cloud = result.remaining_cloud
             st.session_state.multi_plane_plane_clouds = result.plane_clouds
+            st.session_state.multi_plane_plane_indices = result.plane_indices
             st.session_state.multi_plane_plane_models = [
                 model.tolist() for model in result.plane_models
             ]
@@ -293,12 +294,14 @@ def _render_multi_plane_fit_module() -> None:
     result_cloud = st.session_state.multi_plane_result_cloud
     remaining_cloud = st.session_state.multi_plane_remaining_cloud
     plane_clouds = st.session_state.multi_plane_plane_clouds
+    plane_indices = st.session_state.multi_plane_plane_indices
     plane_models = st.session_state.multi_plane_plane_models
     plane_sizes = st.session_state.multi_plane_plane_sizes
     if (
         result_cloud is not None
         and remaining_cloud is not None
         and plane_clouds is not None
+        and plane_indices is not None
         and plane_models is not None
     ):
         st.plotly_chart(
@@ -353,26 +356,26 @@ def _render_multi_plane_fit_module() -> None:
             )
 
             if selected_planes:
-                selected_plane_clouds = [plane_clouds[int(pid) - 1] for pid in selected_planes]
-                points_list = [np.asarray(cloud.points) for cloud in selected_plane_clouds]
-                if points_list:
-                    selected_points = np.vstack(points_list)
-                    selected_preview_cloud = clone_point_cloud(result_cloud)
-                    selected_preview_cloud.points = type(result_cloud.points)(selected_points)
-                    if all(cloud.has_colors() for cloud in selected_plane_clouds):
-                        selected_colors = np.vstack([np.asarray(cloud.colors) for cloud in selected_plane_clouds])
-                        selected_preview_cloud.colors = type(result_cloud.colors)(selected_colors)
+                selected_idx_arrays = [
+                    np.asarray(plane_indices[int(pid) - 1], dtype=np.int32) for pid in selected_planes
+                ]
+                if selected_idx_arrays:
+                    selected_indices = np.unique(np.concatenate(selected_idx_arrays)).astype(np.int32)
+                else:
+                    selected_indices = np.empty((0,), dtype=np.int32)
+                if selected_indices.size > 0:
+                    selected_preview_cloud = source_current.select_by_index(selected_indices.tolist())
                     st.plotly_chart(
                         build_point_cloud_figure(
                             selected_preview_cloud,
-                            "所选平面点云预览",
+                            "所选平面点云预览（原始颜色）",
                         ),
                         use_container_width=True,
                     )
                     st.caption(
                         "已选平面: "
                         + ", ".join([str(pid) for pid in selected_planes])
-                        + f" | 点数={int(selected_points.shape[0])}"
+                        + f" | 点数={int(selected_indices.size)}"
                     )
 
         st.markdown("**更新当前点云**")
@@ -389,7 +392,18 @@ def _render_multi_plane_fit_module() -> None:
             key="btn_apply_multi_plane_fit",
         ):
             select = "planes" if apply_target == "提取出的所有平面点" else "remaining"
-            target_cloud = result_cloud if select == "planes" else remaining_cloud
+            if select == "planes":
+                stacked_plane_indices = [np.asarray(idx, dtype=np.int32) for idx in plane_indices]
+                if stacked_plane_indices:
+                    selected_indices = np.unique(np.concatenate(stacked_plane_indices)).astype(np.int32)
+                else:
+                    selected_indices = np.empty((0,), dtype=np.int32)
+                if selected_indices.size == 0:
+                    st.warning("没有可应用的平面点。")
+                    return
+                target_cloud = source_current.select_by_index(selected_indices.tolist())
+            else:
+                target_cloud = remaining_cloud
             target_title = (
                 "RANSAC 多平面分割（更新为所有平面点）"
                 if select == "planes"
@@ -434,19 +448,17 @@ def _render_multi_plane_fit_module() -> None:
                 if not valid_plane_indices:
                     st.warning("所选平面编号无效。")
                 else:
-                    selected_plane_clouds = [plane_clouds[idx] for idx in valid_plane_indices]
-                    points_list = [np.asarray(cloud.points) for cloud in selected_plane_clouds]
-                    selected_points = np.vstack(points_list) if points_list else np.empty((0, 3))
-                    if selected_points.shape[0] == 0:
+                    selected_idx_arrays = [
+                        np.asarray(plane_indices[idx], dtype=np.int32) for idx in valid_plane_indices
+                    ]
+                    if not selected_idx_arrays:
                         st.warning("所选平面没有有效点。")
                     else:
-                        selected_cloud = clone_point_cloud(result_cloud)
-                        selected_cloud.points = type(result_cloud.points)(selected_points)
-                        if all(cloud.has_colors() for cloud in selected_plane_clouds):
-                            selected_colors = np.vstack(
-                                [np.asarray(cloud.colors) for cloud in selected_plane_clouds]
-                            )
-                            selected_cloud.colors = type(result_cloud.colors)(selected_colors)
+                        selected_indices = np.unique(np.concatenate(selected_idx_arrays)).astype(np.int32)
+                        if selected_indices.size == 0:
+                            st.warning("所选平面没有有效点。")
+                            return
+                        selected_cloud = source_current.select_by_index(selected_indices.tolist())
                         _apply_cloud_to_current(
                             cloud=selected_cloud,
                             op="run_multi_plane_segmentation_select_planes",

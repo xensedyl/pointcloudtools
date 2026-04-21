@@ -814,7 +814,11 @@ def _render_iss_module(source_current: o3d.geometry.PointCloud) -> None:
             effective_gamma_21 = float(gamma_21)
         if effective_gamma_32 is None:
             effective_gamma_32 = float(gamma_32)
-        st.session_state.source_current = clone_point_cloud(keypoint_cloud)
+        if keypoint_indices.size == 0:
+            st.warning("当前没有可应用的 ISS 关键点。")
+            return
+        selected_cloud = source_current.select_by_index(keypoint_indices.tolist())
+        st.session_state.source_current = clone_point_cloud(selected_cloud)
         clear_analysis_state()
         clear_registration_state()
         record_workflow_step(
@@ -930,7 +934,11 @@ def _render_normal_angle_keypoint_module(source_current: o3d.geometry.PointCloud
             effective_knn_num = int(knn_num)
         if effective_threshold_deg is None:
             effective_threshold_deg = float(angle_threshold_deg)
-        st.session_state.source_current = clone_point_cloud(keypoint_cloud)
+        if keypoint_indices.size == 0:
+            st.warning("当前没有可应用的法向量夹角特征点。")
+            return
+        selected_cloud = source_current.select_by_index(keypoint_indices.tolist())
+        st.session_state.source_current = clone_point_cloud(selected_cloud)
         clear_analysis_state()
         clear_registration_state()
         record_workflow_step(
