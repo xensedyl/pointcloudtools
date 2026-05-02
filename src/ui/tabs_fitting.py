@@ -184,23 +184,33 @@ def _render_multi_plane_fit_module() -> None:
         return
 
     st.info(
-        "算法流程：对当前点云反复执行 RANSAC 平面分割，每次提取一个平面后，"
+        "算法流程：对当前点云反复拟合并提取平面，每次提取一个平面后，"
         "把该平面的内点从剩余点云中移除，再继续在剩余点云里寻找下一个平面。"
         "当新平面的点数小于最小平面点数，或达到最大平面数量时停止。\n\n"
-        "理解方式：这个方法适合场景里存在多个较大、较明显的平面结构，"
+        "理解方式：Open3D/PyRANSAC3D 使用 RANSAC，更适合有离群点的场景；"
+        "PCA/SVD 会先用局部邻域生成候选平面，再按距离阈值统计全局内点并用最小二乘精化，"
+        "更适合噪声较小、局部平面结构清晰的场景。"
+        "这个功能适合场景里存在多个较大、较明显的平面结构，"
         "例如地面、墙面、桌面或箱体表面。距离阈值越大，越容易把附近点一起归入同一平面；"
         "最小平面点数越大，保留下来的平面越偏向大结构；最大平面数量决定最多提取多少个平面。"
     )
 
+    multi_plane_method_labels = {
+        "open3d": "Open3D 内置 RANSAC",
+        "pyransac3d": "PyRANSAC3D 风格 RANSAC",
+        "pca_lsq": "PCA 最小二乘多平面拟合",
+        "svd_lsq": "SVD 最小二乘多平面拟合",
+    }
     method = st.selectbox(
         "分割算法",
-        options=["open3d", "pyransac3d"],
-        format_func=lambda x: "Open3D 内置 RANSAC" if x == "open3d" else "PyRANSAC3D 风格 RANSAC",
+        options=list(multi_plane_method_labels.keys()),
+        format_func=lambda x: multi_plane_method_labels.get(str(x), str(x)),
         key="multi_plane_method",
     )
     st.caption(
         "分割算法：Open3D 内置 RANSAC 直接调用 `segment_plane()`；"
-        "PyRANSAC3D 风格 RANSAC 会先取出点坐标，再按 `Plane.fit(points, thresh, maxIteration)` 的思路计算平面和内点索引。"
+        "PyRANSAC3D 风格 RANSAC 会先取出点坐标，再按 `Plane.fit(points, thresh, maxIteration)` 的思路计算平面和内点索引；"
+        "PCA/SVD 会随机选取多个种子点，用种子点邻域做局部最小二乘候选平面，再按距离阈值提取内点。"
     )
 
     distance_threshold = st.number_input(
@@ -214,24 +224,47 @@ def _render_multi_plane_fit_module() -> None:
     )
     st.caption("距离阈值：点到拟合平面的距离小于该值时，会被视为该平面的内点。")
 
-    ransac_n = st.number_input(
-        "ransac_n",
-        min_value=3,
-        max_value=64,
-        value=3,
-        key="multi_plane_ransac_n",
-    )
-    st.caption("ransac_n：每次 RANSAC 随机采样时用于估计平面的点数。")
+    if method in {"open3d", "pyransac3d"}:
+        ransac_n = st.number_input(
+            "ransac_n",
+            min_value=3,
+            max_value=64,
+            value=3,
+            key="multi_plane_ransac_n",
+        )
+        st.caption("ransac_n：每次 RANSAC 随机采样时用于估计平面的点数。")
 
-    num_iterations = st.number_input(
-        "迭代次数",
-        min_value=10,
-        max_value=200000000,
-        value=1000,
-        step=10,
-        key="multi_plane_num_iterations",
-    )
-    st.caption("迭代次数：每个平面拟合时 RANSAC 的最大随机采样次数。")
+        num_iterations = st.number_input(
+            "迭代次数",
+            min_value=10,
+            max_value=200000000,
+            value=1000,
+            step=10,
+            key="multi_plane_num_iterations",
+        )
+        st.caption("迭代次数：每个平面拟合时 RANSAC 的最大随机采样次数。")
+        lsq_candidate_neighbors = 30
+    else:
+        ransac_n = 3
+        num_iterations = st.number_input(
+            "候选次数",
+            min_value=1,
+            max_value=200000000,
+            value=200,
+            step=10,
+            key="multi_plane_lsq_candidate_count",
+        )
+        st.caption("候选次数：随机选择多少个种子点生成局部候选平面；数值越大越稳定，但计算越慢。")
+
+        lsq_candidate_neighbors = st.number_input(
+            "局部邻域点数",
+            min_value=3,
+            max_value=10000,
+            value=30,
+            step=1,
+            key="multi_plane_lsq_candidate_neighbors",
+        )
+        st.caption("局部邻域点数：每个种子点附近用于 PCA/SVD 拟合候选平面的 K 近邻数量；平面较稀疏时可适当增大。")
 
     min_plane_points = st.number_input(
         "最小平面点数",
@@ -273,6 +306,7 @@ def _render_multi_plane_fit_module() -> None:
                 max_planes=int(max_planes),
                 random_seed=int(random_seed),
                 method=str(method),
+                lsq_candidate_neighbors=int(lsq_candidate_neighbors),
             )
         except ValueError as exc:
             st.error(f"多平面分割失败: {exc}")
@@ -287,7 +321,8 @@ def _render_multi_plane_fit_module() -> None:
             st.session_state.multi_plane_plane_sizes = result.plane_sizes
 
             st.success(
-                f"多平面分割完成: 算法={method}, 提取 {len(result.plane_clouds)} 个平面, "
+                f"多平面分割完成: 算法={multi_plane_method_labels.get(str(method), str(method))}, "
+                f"提取 {len(result.plane_clouds)} 个平面, "
                 f"平面点数={result.extracted_point_count}, 剩余点数={result.remaining_point_count}"
             )
 
@@ -405,9 +440,9 @@ def _render_multi_plane_fit_module() -> None:
             else:
                 target_cloud = remaining_cloud
             target_title = (
-                "RANSAC 多平面分割（更新为所有平面点）"
+                "多平面分割（更新为所有平面点）"
                 if select == "planes"
-                else "RANSAC 多平面分割（更新为剩余非平面点）"
+                else "多平面分割（更新为剩余非平面点）"
             )
             target_message = (
                 "已将提取出的所有平面点应用到当前点云。"
@@ -426,6 +461,7 @@ def _render_multi_plane_fit_module() -> None:
                     "min_plane_points": int(min_plane_points),
                     "max_planes": int(max_planes),
                     "random_seed": int(random_seed),
+                    "lsq_candidate_neighbors": int(lsq_candidate_neighbors),
                     "select": select,
                 },
                 success_message=target_message,
@@ -462,7 +498,7 @@ def _render_multi_plane_fit_module() -> None:
                         _apply_cloud_to_current(
                             cloud=selected_cloud,
                             op="run_multi_plane_segmentation_select_planes",
-                            title="RANSAC 多平面分割（更新为所选平面）",
+                            title="多平面分割（更新为所选平面）",
                             params={
                                 "method": str(method),
                                 "distance_threshold": float(distance_threshold),
@@ -471,6 +507,7 @@ def _render_multi_plane_fit_module() -> None:
                                 "min_plane_points": int(min_plane_points),
                                 "max_planes": int(max_planes),
                                 "random_seed": int(random_seed),
+                                "lsq_candidate_neighbors": int(lsq_candidate_neighbors),
                                 "selected_planes": [int(pid) for pid in selected_planes],
                             },
                             success_message="已将所选平面应用到当前点云。",

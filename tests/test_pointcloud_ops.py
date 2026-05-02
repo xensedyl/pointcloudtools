@@ -685,6 +685,34 @@ def test_multi_plane_segmentation_pyransac3d_method_extracts_two_planes() -> Non
     assert result.remaining_point_count == 3
 
 
+def test_multi_plane_segmentation_lsq_methods_extract_multiple_planes() -> None:
+    axis = np.linspace(-0.5, 0.5, 20)
+    xx, yy = np.meshgrid(axis, axis)
+    plane_a = np.column_stack([xx.reshape(-1), yy.reshape(-1), np.zeros(xx.size)])
+    plane_b = np.column_stack([xx.reshape(-1), yy.reshape(-1), np.full(xx.size, 1.0)])
+    noise = np.array([[2.0, 2.0, 2.0], [2.1, 2.0, 2.0], [2.0, 2.1, 2.0]], dtype=float)
+    cloud = _build_point_cloud(np.vstack([plane_a, plane_b, noise]))
+
+    for method in ("pca_lsq", "svd_lsq"):
+        result = run_multi_plane_segmentation(
+            cloud,
+            method=method,
+            distance_threshold=1e-6,
+            ransac_n=3,
+            num_iterations=20,
+            min_plane_points=100,
+            max_planes=4,
+            random_seed=0,
+            lsq_candidate_neighbors=30,
+        )
+
+        assert len(result.plane_clouds) == 2
+        assert result.plane_sizes.shape == (2,)
+        assert np.all(result.plane_sizes == 400)
+        assert len(result.merged_plane_cloud.points) == 800
+        assert result.remaining_point_count == 3
+
+
 def test_line_segmentation_returns_line_inlier_subset() -> None:
     t = np.linspace(-1.0, 1.0, 120)
     direction = np.asarray([1.0, 2.0, -0.5], dtype=float)

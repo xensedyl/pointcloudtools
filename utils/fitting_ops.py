@@ -4,7 +4,7 @@
 - 平面拟合：基于 RANSAC 的平面分割，输出平面方程 (ax+by+cz+d=0) 及内点/外点
 - 平面拟合：基于 PCA 最小二乘的平面估计，输出平面方程及阈值内点/外点
 - 平面拟合：基于 SVD 最小二乘的平面估计，输出平面方程及阈值内点/外点
-- 多平面分割：基于 RANSAC 反复提取多个平面，输出每个平面及剩余点云
+- 多平面分割：基于 RANSAC/PCA/SVD 反复提取多个平面，输出每个平面及剩余点云
 - 空间直线拟合：基于 RANSAC 的 3D 直线检测，输出方向、过线点及内点/外点
 - 球体拟合：基于 RANSAC 的球面检测，输出球心、半径及内点/外点
 """
@@ -439,6 +439,102 @@ def _fit_plane_pyransac3d(
     )
 
 
+def _fit_plane_lsq_from_points(points: np.ndarray, method: str) -> np.ndarray | None:
+    if points.shape[0] < 3:
+        return None
+
+    center = np.mean(points, axis=0)
+    centered = points - center
+
+    try:
+        if method == "pca_lsq":
+            covariance = centered.T @ centered / max(1, points.shape[0])
+            u, _, _ = np.linalg.svd(covariance)
+            normal = np.asarray(u[:, -1], dtype=np.float64)
+        else:
+            _, _, vh = np.linalg.svd(centered, full_matrices=False)
+            normal = np.asarray(vh[-1], dtype=np.float64)
+    except np.linalg.LinAlgError:
+        return None
+
+    normal_norm = float(np.linalg.norm(normal))
+    if normal_norm <= 1e-12:
+        return None
+
+    normal = normal / normal_norm
+    d = -float(np.dot(normal, center))
+    return np.asarray([normal[0], normal[1], normal[2], d], dtype=np.float64)
+
+
+def _plane_inlier_indices(
+    points: np.ndarray,
+    plane_model: np.ndarray,
+    distance_threshold: float,
+) -> np.ndarray:
+    normal = np.asarray(plane_model[:3], dtype=np.float64)
+    normal_norm = float(np.linalg.norm(normal))
+    if normal_norm <= 1e-12:
+        return np.array([], dtype=np.int32)
+
+    distances = np.abs(points @ normal + float(plane_model[3])) / normal_norm
+    return np.flatnonzero(distances <= distance_threshold).astype(np.int32)
+
+
+def _fit_plane_lsq_consensus(
+    points: np.ndarray,
+    distance_threshold: float,
+    method: str,
+    candidate_count: int,
+    candidate_neighbors: int,
+    random_seed: int,
+    refinement_iterations: int = 3,
+) -> tuple[np.ndarray, np.ndarray]:
+    num_points = points.shape[0]
+    if num_points < 3:
+        return np.zeros(4, dtype=float), np.array([], dtype=np.int32)
+
+    seed_count = min(num_points, max(1, int(candidate_count)))
+    neighbor_count = min(num_points, max(3, int(candidate_neighbors)))
+    rng = np.random.default_rng(random_seed)
+    seed_indices = rng.choice(num_points, size=seed_count, replace=False)
+
+    search_cloud = o3d.geometry.PointCloud()
+    search_cloud.points = o3d.utility.Vector3dVector(points)
+    kdtree = o3d.geometry.KDTreeFlann(search_cloud)
+
+    best_plane = np.zeros(4, dtype=float)
+    best_inliers = np.array([], dtype=np.int32)
+
+    for seed_index in seed_indices.tolist():
+        _, neighbor_indices, _ = kdtree.search_knn_vector_3d(
+            points[int(seed_index)],
+            neighbor_count,
+        )
+        neighbor_indices_array = np.asarray(neighbor_indices, dtype=np.int32)
+        plane_model = _fit_plane_lsq_from_points(points[neighbor_indices_array], method)
+        if plane_model is None:
+            continue
+
+        inlier_indices = _plane_inlier_indices(points, plane_model, distance_threshold)
+        for _ in range(refinement_iterations):
+            if inlier_indices.size < 3:
+                break
+            refined_model = _fit_plane_lsq_from_points(points[inlier_indices], method)
+            if refined_model is None:
+                break
+            refined_inliers = _plane_inlier_indices(points, refined_model, distance_threshold)
+            if refined_inliers.size < inlier_indices.size:
+                break
+            plane_model = refined_model
+            inlier_indices = refined_inliers
+
+        if inlier_indices.size > best_inliers.size:
+            best_plane = plane_model
+            best_inliers = inlier_indices
+
+    return best_plane, best_inliers
+
+
 def run_multi_plane_segmentation(
     point_cloud: o3d.geometry.PointCloud,
     distance_threshold: float,
@@ -448,21 +544,33 @@ def run_multi_plane_segmentation(
     max_planes: int,
     random_seed: int = 42,
     method: str = "open3d",
+    lsq_candidate_neighbors: int = 30,
 ) -> MultiPlaneSegmentationResult:
+    supported_methods = {"open3d", "pyransac3d", "pca_lsq", "svd_lsq"}
+    ransac_methods = {"open3d", "pyransac3d"}
+
     if point_cloud.is_empty():
         raise ValueError("Point cloud is empty.")
     if distance_threshold <= 0:
         raise ValueError("distance_threshold must be > 0")
-    if ransac_n < 3:
-        raise ValueError("ransac_n must be >= 3")
-    if num_iterations < 1:
-        raise ValueError("num_iterations must be >= 1")
-    if min_plane_points < ransac_n:
-        raise ValueError("min_plane_points must be >= ransac_n")
+    if method not in supported_methods:
+        raise ValueError("method must be one of: open3d, pyransac3d, pca_lsq, svd_lsq")
+    if method in ransac_methods:
+        if ransac_n < 3:
+            raise ValueError("ransac_n must be >= 3")
+        if num_iterations < 1:
+            raise ValueError("num_iterations must be >= 1")
+        if min_plane_points < ransac_n:
+            raise ValueError("min_plane_points must be >= ransac_n")
+    else:
+        if num_iterations < 1:
+            raise ValueError("candidate_count must be >= 1")
+        if lsq_candidate_neighbors < 3:
+            raise ValueError("lsq_candidate_neighbors must be >= 3")
+    if min_plane_points < 3:
+        raise ValueError("min_plane_points must be >= 3")
     if max_planes < 1:
         raise ValueError("max_planes must be >= 1")
-    if method not in {"open3d", "pyransac3d"}:
-        raise ValueError("method must be 'open3d' or 'pyransac3d'")
 
     remaining_cloud = o3d.geometry.PointCloud(point_cloud)
     remaining_original_indices = np.arange(len(point_cloud.points), dtype=np.int32)
@@ -480,12 +588,22 @@ def run_multi_plane_segmentation(
                 num_iterations=num_iterations,
             )
             inlier_indices = np.asarray(inliers, dtype=np.int32)
-        else:
+        elif method == "pyransac3d":
             points = np.asarray(remaining_cloud.points, dtype=np.float64)
             plane_model, inlier_indices = _fit_plane_pyransac3d(
                 points,
                 distance_threshold=distance_threshold,
                 num_iterations=num_iterations,
+                random_seed=random_seed + len(plane_models),
+            )
+        else:
+            points = np.asarray(remaining_cloud.points, dtype=np.float64)
+            plane_model, inlier_indices = _fit_plane_lsq_consensus(
+                points,
+                distance_threshold=distance_threshold,
+                method=method,
+                candidate_count=num_iterations,
+                candidate_neighbors=lsq_candidate_neighbors,
                 random_seed=random_seed + len(plane_models),
             )
 

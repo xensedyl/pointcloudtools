@@ -254,7 +254,8 @@ def _emit_source_step(step: dict[str, Any]) -> list[str]:
             f"num_iterations={_literal(params.get('num_iterations'))}, "
             f"min_plane_points={_literal(params.get('min_plane_points'))}, "
             f"max_planes={_literal(params.get('max_planes'))}, "
-            f"random_seed={_literal(params.get('random_seed', 42))})"
+            f"random_seed={_literal(params.get('random_seed', 42))}, "
+            f"lsq_candidate_neighbors={_literal(params.get('lsq_candidate_neighbors', 30))})"
         )
         if params.get("select") == "remaining":
             lines.append("    current = _multi_plane_result.remaining_cloud")
@@ -500,7 +501,8 @@ def _emit_source_step(step: dict[str, Any]) -> list[str]:
             f"num_iterations={_literal(params.get('num_iterations'))}, "
             f"min_plane_points={_literal(params.get('min_plane_points'))}, "
             f"max_planes={_literal(params.get('max_planes'))}, "
-            f"random_seed={_literal(params.get('random_seed', 42))})"
+            f"random_seed={_literal(params.get('random_seed', 42))}, "
+            f"lsq_candidate_neighbors={_literal(params.get('lsq_candidate_neighbors', 30))})"
         )
         lines.append(
             f"    _selected_planes = np.asarray({_literal(params.get('selected_planes', []))}, dtype=np.int32) - 1"
