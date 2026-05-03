@@ -27,6 +27,8 @@ from utils.io_utils import load_point_cloud_from_upload, point_cloud_to_bytes
 from utils.io_utils import point_clouds_to_zip_bytes
 from src.ui.workflow_export import build_workflow_script
 from utils.fitting_ops import (
+    run_line_least_squares_svd,
+    run_line_least_squares_z_parameter,
     run_line_segmentation,
     run_multi_plane_segmentation,
     run_plane_segmentation,
@@ -742,6 +744,47 @@ def test_line_segmentation_returns_line_inlier_subset() -> None:
     assert len(result.outlier_cloud.points) == 4
     assert result.inlier_indices.shape[0] == 120
     assert np.isclose(abs(np.dot(result.direction, direction)), 1.0, atol=1e-6)
+
+
+def test_line_least_squares_svd_returns_line_inlier_subset() -> None:
+    t = np.linspace(-1.0, 1.0, 120)
+    direction = np.asarray([0.5, -0.25, 1.0], dtype=float)
+    direction = direction / np.linalg.norm(direction)
+    point0 = np.asarray([0.3, -0.1, 0.6], dtype=float)
+    line_points = point0 + np.outer(t, direction)
+    cloud = _build_point_cloud(line_points)
+
+    result = run_line_least_squares_svd(
+        cloud,
+        distance_threshold=1e-6,
+        min_inliers=100,
+    )
+
+    assert len(result.inlier_cloud.points) == 120
+    assert len(result.outlier_cloud.points) == 0
+    assert result.inlier_indices.shape[0] == 120
+    assert np.isclose(abs(np.dot(result.direction, direction)), 1.0, atol=1e-6)
+
+
+def test_line_least_squares_z_parameter_returns_line_inlier_subset() -> None:
+    z = np.linspace(-1.0, 1.0, 120)
+    x = 0.5 * z + 0.3
+    y = -0.25 * z - 0.1
+    points = np.column_stack([x, y, z])
+    expected_direction = np.asarray([0.5, -0.25, 1.0], dtype=float)
+    expected_direction = expected_direction / np.linalg.norm(expected_direction)
+    cloud = _build_point_cloud(points)
+
+    result = run_line_least_squares_z_parameter(
+        cloud,
+        distance_threshold=1e-6,
+        min_inliers=100,
+    )
+
+    assert len(result.inlier_cloud.points) == 120
+    assert len(result.outlier_cloud.points) == 0
+    assert result.inlier_indices.shape[0] == 120
+    assert np.isclose(abs(np.dot(result.direction, expected_direction)), 1.0, atol=1e-6)
 
 
 def test_region_growing_segmentation_returns_multiple_regions() -> None:

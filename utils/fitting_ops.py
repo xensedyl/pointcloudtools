@@ -6,6 +6,7 @@
 - 平面拟合：基于 SVD 最小二乘的平面估计，输出平面方程及阈值内点/外点
 - 多平面分割：基于 RANSAC/PCA/SVD 反复提取多个平面，输出每个平面及剩余点云
 - 空间直线拟合：基于 RANSAC 的 3D 直线检测，输出方向、过线点及内点/外点
+- 空间直线拟合：基于 SVD 或 z 参数方程的最小二乘估计，输出方向、过线点及内点/外点
 - 球体拟合：基于 RANSAC 的球面检测，输出球心、半径及内点/外点
 """
 from __future__ import annotations
@@ -228,6 +229,40 @@ def _point_to_line_distances(
     return np.linalg.norm(np.cross(offsets, direction), axis=1)
 
 
+def _build_line_result(
+    point_cloud: o3d.geometry.PointCloud,
+    direction: np.ndarray,
+    point_on_line: np.ndarray,
+    distance_threshold: float,
+    min_inliers: int,
+) -> LineFitResult:
+    points = np.asarray(point_cloud.points, dtype=np.float64)
+    direction = np.asarray(direction, dtype=np.float64)
+    direction_norm = float(np.linalg.norm(direction))
+    if direction_norm <= 1e-12:
+        raise ValueError("Degenerate line direction.")
+    direction = direction / direction_norm
+    point_on_line = np.asarray(point_on_line, dtype=np.float64)
+
+    distances = _point_to_line_distances(points, point_on_line, direction)
+    inlier_indices = np.flatnonzero(distances <= distance_threshold).astype(np.int32)
+    if inlier_indices.size < min_inliers:
+        raise ValueError("Detected line has too few inliers. Lower min_inliers or tune threshold.")
+
+    inlier_cloud = point_cloud.select_by_index(inlier_indices.tolist())
+    outlier_cloud = point_cloud.select_by_index(inlier_indices.tolist(), invert=True)
+    inlier_ratio = float(inlier_indices.size / max(1, points.shape[0]))
+
+    return LineFitResult(
+        direction=direction,
+        point_on_line=point_on_line,
+        inlier_indices=inlier_indices,
+        inlier_ratio=inlier_ratio,
+        inlier_cloud=inlier_cloud,
+        outlier_cloud=outlier_cloud,
+    )
+
+
 def _refine_line_from_inliers(points: np.ndarray) -> tuple[np.ndarray, np.ndarray] | None:
     if points.shape[0] < 2:
         return None
@@ -243,6 +278,81 @@ def _refine_line_from_inliers(points: np.ndarray) -> tuple[np.ndarray, np.ndarra
         return None
     direction = direction / norm
     return direction, centroid
+
+
+def run_line_least_squares_svd(
+    point_cloud: o3d.geometry.PointCloud,
+    distance_threshold: float,
+    min_inliers: int = 2,
+) -> LineFitResult:
+    """Fit a 3D line using centered-point SVD and split inliers by distance."""
+    if point_cloud.is_empty():
+        raise ValueError("Point cloud is empty.")
+    if distance_threshold <= 0:
+        raise ValueError("distance_threshold must be > 0")
+    if min_inliers < 2:
+        raise ValueError("min_inliers must be >= 2")
+
+    points = np.asarray(point_cloud.points, dtype=np.float64)
+    if points.shape[0] < 2:
+        raise ValueError("At least 2 points are required for line fitting.")
+
+    center = np.asarray(point_cloud.get_center(), dtype=np.float64)
+    centered = points - center
+    try:
+        _, _, vh = np.linalg.svd(centered, full_matrices=False)
+    except np.linalg.LinAlgError as exc:
+        raise ValueError(f"SVD line fitting failed: {exc}") from exc
+
+    direction = np.asarray(vh[0], dtype=np.float64)
+    return _build_line_result(
+        point_cloud=point_cloud,
+        direction=direction,
+        point_on_line=center,
+        distance_threshold=distance_threshold,
+        min_inliers=min_inliers,
+    )
+
+
+def run_line_least_squares_z_parameter(
+    point_cloud: o3d.geometry.PointCloud,
+    distance_threshold: float,
+    min_inliers: int = 2,
+) -> LineFitResult:
+    """Fit x=a*z+b and y=c*z+d, then convert to a 3D line."""
+    if point_cloud.is_empty():
+        raise ValueError("Point cloud is empty.")
+    if distance_threshold <= 0:
+        raise ValueError("distance_threshold must be > 0")
+    if min_inliers < 2:
+        raise ValueError("min_inliers must be >= 2")
+
+    points = np.asarray(point_cloud.points, dtype=np.float64)
+    if points.shape[0] < 2:
+        raise ValueError("At least 2 points are required for line fitting.")
+    if float(np.ptp(points[:, 2])) <= 1e-12:
+        raise ValueError("z-parameter least-squares line fitting requires non-constant z values.")
+
+    design = np.column_stack([points[:, 2], np.ones(points.shape[0])])
+    try:
+        x_params, _, _, _ = np.linalg.lstsq(design, points[:, 0], rcond=None)
+        y_params, _, _, _ = np.linalg.lstsq(design, points[:, 1], rcond=None)
+    except np.linalg.LinAlgError as exc:
+        raise ValueError(f"z-parameter line fitting failed: {exc}") from exc
+
+    a, b = x_params
+    c, d = y_params
+    direction = np.asarray([a, c, 1.0], dtype=np.float64)
+    z0 = float(np.mean(points[:, 2]))
+    point_on_line = np.asarray([a * z0 + b, c * z0 + d, z0], dtype=np.float64)
+
+    return _build_line_result(
+        point_cloud=point_cloud,
+        direction=direction,
+        point_on_line=point_on_line,
+        distance_threshold=distance_threshold,
+        min_inliers=min_inliers,
+    )
 
 
 def run_line_segmentation(
@@ -302,17 +412,12 @@ def run_line_segmentation(
     if best_inliers.size < min_inliers:
         raise ValueError("Detected line has too few inliers. Lower min_inliers or tune threshold.")
 
-    inlier_cloud = point_cloud.select_by_index(best_inliers.tolist())
-    outlier_cloud = point_cloud.select_by_index(best_inliers.tolist(), invert=True)
-    inlier_ratio = float(best_inliers.size / max(1, num_points))
-
-    return LineFitResult(
+    return _build_line_result(
+        point_cloud=point_cloud,
         direction=np.asarray(best_direction, dtype=float),
         point_on_line=np.asarray(best_point, dtype=float),
-        inlier_indices=best_inliers,
-        inlier_ratio=inlier_ratio,
-        inlier_cloud=inlier_cloud,
-        outlier_cloud=outlier_cloud,
+        distance_threshold=distance_threshold,
+        min_inliers=min_inliers,
     )
 
 

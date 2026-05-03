@@ -12,6 +12,8 @@ from utils import (
     clone_point_cloud,
     point_clouds_to_zip_bytes,
     run_line_segmentation,
+    run_line_least_squares_svd,
+    run_line_least_squares_z_parameter,
     run_multi_plane_segmentation,
     run_plane_least_squares_pca,
     run_plane_least_squares_svd,
@@ -521,12 +523,29 @@ def _render_line_fit_module() -> None:
         return
 
     st.info(
-        "算法流程：每次随机选取两个点定义一条候选空间直线，计算所有点到该直线的距离，"
-        "距离小于阈值的点视为内点。重复多次后，选择内点数最多的结果作为最佳直线，"
-        "再用这些内点做一次方向精化。\n\n"
-        "理解方式：如果点云中存在细长、近似共线的结构，例如杆件、边线、轨迹或骨架，"
-        "这个方法可以把这条线从背景点里提取出来。距离阈值越大，越容易把附近散点一起纳入；"
-        "最小内点数越大，结果越偏向较长、较稳定的线结构。"
+        "算法流程：RANSAC 会随机选取两点生成候选直线，并选择内点最多的结果；"
+        "SVD 最小二乘会先计算点云质心，再用去质心坐标的最大主方向作为直线方向；"
+        "z 参数方程最小二乘会拟合 x=a*z+b、y=c*z+d，再转换为空间直线。\n\n"
+        "理解方式：RANSAC 更适合存在离群点的线结构提取；"
+        "SVD 最小二乘适合整片点云本身就是一条细长结构的场景；"
+        "z 参数方程方法要求直线在 z 方向有明显变化，不适合接近水平且 z 基本不变的直线。"
+        "距离阈值越大，越容易把附近散点一起纳入；最小内点数越大，结果越偏向较长、较稳定的线结构。"
+    )
+
+    line_method_labels = {
+        "ransac": "RANSAC 空间直线拟合",
+        "svd_lsq": "SVD 最小二乘空间直线",
+        "z_param_lsq": "z 参数方程最小二乘空间直线",
+    }
+    method = st.selectbox(
+        "空间直线拟合方法",
+        options=list(line_method_labels.keys()),
+        format_func=lambda x: line_method_labels.get(str(x), str(x)),
+        key="line_fit_method",
+    )
+    st.caption(
+        "方法说明：SVD 最小二乘对应示例方法一；z 参数方程最小二乘对应示例方法二。"
+        "最小二乘会使用全部点拟合整体直线，离群点较多时建议使用 RANSAC。"
     )
 
     distance_threshold = st.number_input(
@@ -540,15 +559,19 @@ def _render_line_fit_module() -> None:
     )
     st.caption("直线距离阈值：点到候选直线的距离小于该值时，会被视为直线内点。")
 
-    num_iterations = st.number_input(
-        "直线迭代次数",
-        min_value=10,
-        max_value=200000000,
-        value=1000,
-        step=10,
-        key="line_num_iterations",
-    )
-    st.caption("直线迭代次数：RANSAC 随机采样两点并评估候选直线的最大次数。")
+    if method == "ransac":
+        num_iterations = st.number_input(
+            "直线迭代次数",
+            min_value=10,
+            max_value=200000000,
+            value=1000,
+            step=10,
+            key="line_num_iterations",
+        )
+        st.caption("直线迭代次数：RANSAC 随机采样两点并评估候选直线的最大次数。")
+    else:
+        num_iterations = 0
+        st.caption("最小二乘方法不使用随机迭代次数，会直接基于全部点估计整体直线。")
 
     min_inliers = st.number_input(
         "最小直线内点数",
@@ -560,24 +583,40 @@ def _render_line_fit_module() -> None:
     )
     st.caption("最小直线内点数：小于该点数时，不认为当前点云中检测到了稳定直线。")
 
-    random_seed = st.number_input(
-        "直线随机种子",
-        min_value=0,
-        max_value=2147483647,
-        value=42,
-        key="line_random_seed",
-    )
-    st.caption("直线随机种子：控制随机采样两点的顺序，固定后结果可复现。")
+    if method == "ransac":
+        random_seed = st.number_input(
+            "直线随机种子",
+            min_value=0,
+            max_value=2147483647,
+            value=42,
+            key="line_random_seed",
+        )
+        st.caption("直线随机种子：控制随机采样两点的顺序，固定后结果可复现。")
+    else:
+        random_seed = 42
 
     if st.button("计算空间直线拟合", use_container_width=True, key="btn_run_line_fit"):
         try:
-            result = run_line_segmentation(
-                source_current,
-                distance_threshold=float(distance_threshold),
-                num_iterations=int(num_iterations),
-                min_inliers=int(min_inliers),
-                random_seed=int(random_seed),
-            )
+            if method == "ransac":
+                result = run_line_segmentation(
+                    source_current,
+                    distance_threshold=float(distance_threshold),
+                    num_iterations=int(num_iterations),
+                    min_inliers=int(min_inliers),
+                    random_seed=int(random_seed),
+                )
+            elif method == "svd_lsq":
+                result = run_line_least_squares_svd(
+                    source_current,
+                    distance_threshold=float(distance_threshold),
+                    min_inliers=int(min_inliers),
+                )
+            else:
+                result = run_line_least_squares_z_parameter(
+                    source_current,
+                    distance_threshold=float(distance_threshold),
+                    min_inliers=int(min_inliers),
+                )
         except ValueError as exc:
             st.error(f"空间直线拟合失败: {exc}")
         else:
@@ -589,7 +628,8 @@ def _render_line_fit_module() -> None:
             dx, dy, dz = result.direction.tolist()
             px, py, pz = result.point_on_line.tolist()
             st.success(
-                f"空间直线拟合完成: direction=({dx:.5f}, {dy:.5f}, {dz:.5f}), "
+                f"空间直线拟合完成 ({line_method_labels.get(str(method), str(method))}): "
+                f"direction=({dx:.5f}, {dy:.5f}, {dz:.5f}), "
                 f"point=({px:.5f}, {py:.5f}, {pz:.5f}), inlier_ratio={result.inlier_ratio * 100:.2f}%"
             )
 
@@ -612,9 +652,18 @@ def _render_line_fit_module() -> None:
         if st.button("应用直线内点到当前点云", use_container_width=True, key="btn_apply_line_fit"):
             _apply_cloud_to_current(
                 cloud=inlier_cloud,
-                op="run_line_segmentation",
+                op=(
+                    "run_line_segmentation"
+                    if method == "ransac"
+                    else (
+                        "run_line_least_squares_svd"
+                        if method == "svd_lsq"
+                        else "run_line_least_squares_z_parameter"
+                    )
+                ),
                 title="空间直线拟合（更新为直线内点）",
                 params={
+                    "method": str(method),
                     "distance_threshold": float(distance_threshold),
                     "num_iterations": int(num_iterations),
                     "min_inliers": int(min_inliers),

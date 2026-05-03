@@ -48,6 +48,8 @@ from utils import (
     run_global_registration,
     run_icp_registration,
     run_kmeans_clustering,
+    run_line_least_squares_svd,
+    run_line_least_squares_z_parameter,
     run_line_segmentation,
     run_multi_plane_segmentation,
     run_plane_least_squares_pca,
@@ -273,6 +275,22 @@ def _emit_source_step(step: dict[str, Any]) -> list[str]:
             f"num_iterations={_literal(params.get('num_iterations'))}, "
             f"min_inliers={_literal(params.get('min_inliers'))}, "
             f"random_seed={_literal(params.get('random_seed', 42))})"
+        )
+        lines.append("    current = _line_result.inlier_cloud")
+    elif op == "run_line_least_squares_svd":
+        lines.append(
+            "    _line_result = run_line_least_squares_svd("
+            "current, "
+            f"distance_threshold={_literal(params.get('distance_threshold'))}, "
+            f"min_inliers={_literal(params.get('min_inliers'))})"
+        )
+        lines.append("    current = _line_result.inlier_cloud")
+    elif op == "run_line_least_squares_z_parameter":
+        lines.append(
+            "    _line_result = run_line_least_squares_z_parameter("
+            "current, "
+            f"distance_threshold={_literal(params.get('distance_threshold'))}, "
+            f"min_inliers={_literal(params.get('min_inliers'))})"
         )
         lines.append("    current = _line_result.inlier_cloud")
     elif op == "run_region_growing_segmentation_select_non_noise":
