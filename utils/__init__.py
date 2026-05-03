@@ -72,6 +72,7 @@ from .fitting_ops import (
     run_plane_segmentation,
     run_quadric_surface_fitting,
     run_sphere_least_squares,
+    run_sphere_nonlinear_least_squares,
     run_sphere_segmentation,
 )
 from .viz_utils import (
@@ -155,6 +156,7 @@ __all__ = [
     "run_plane_segmentation",
     "run_quadric_surface_fitting",
     "run_sphere_least_squares",
+    "run_sphere_nonlinear_least_squares",
     "run_surface_curvature",
     "run_sphere_segmentation",
     "segment_by_curvature",

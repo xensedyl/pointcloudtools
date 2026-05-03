@@ -52,7 +52,7 @@ pip install -e ".[dev]"
 >
 > | 类别 | 包 |
 > |------|----|
-> | 运行依赖 | `numpy`, `open3d`, `plotly`, `streamlit` |
+> | 运行依赖 | `numpy`, `open3d`, `plotly`, `scipy`, `streamlit` |
 > | 开发依赖 | `pytest`, `ruff`, `mypy` |
 >
 > `-e`（editable）表示以开发模式安装，源码修改后无需重新安装即可生效。

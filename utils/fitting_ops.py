@@ -10,6 +10,7 @@
 - 二次曲面拟合：基于最小二乘拟合 z=ax^2+bxy+cy^2+dx+ey+f，输出系数及内点/外点
 - 球体拟合：基于 RANSAC 的球面检测，输出球心、半径及内点/外点
 - 球体拟合：基于最小二乘的球面估计，输出球心、半径及内点/外点
+- 球体拟合：基于非线性最小二乘的球面精化，输出球心、半径及内点/外点
 """
 from __future__ import annotations
 
@@ -18,12 +19,12 @@ import warnings
 
 import numpy as np
 import open3d as o3d
+from scipy import optimize as scipy_optimize
 
 try:
     import pyransac3d as pyrsc
 except ImportError:  # pragma: no cover - optional dependency
     pyrsc = None
-
 
 @dataclass(slots=True)
 class PlaneFitResult:
@@ -931,6 +932,63 @@ def run_sphere_least_squares(
         raise ValueError("Least-squares sphere fitting failed. Check whether points are degenerate.")
 
     center, radius = candidate
+    return _build_sphere_result(
+        point_cloud=point_cloud,
+        center=center,
+        radius=radius,
+        distance_threshold=distance_threshold,
+        min_inliers=min_inliers,
+    )
+
+
+def run_sphere_nonlinear_least_squares(
+    point_cloud: o3d.geometry.PointCloud,
+    distance_threshold: float,
+    min_inliers: int,
+) -> SphereFitResult:
+    """Fit a sphere by nonlinear least squares, initialized from linear LSQ."""
+    if point_cloud.is_empty():
+        raise ValueError("Point cloud is empty.")
+    if distance_threshold <= 0:
+        raise ValueError("distance_threshold must be > 0")
+    if min_inliers < 4:
+        raise ValueError("min_inliers must be >= 4")
+
+    points = np.asarray(point_cloud.points, dtype=np.float64)
+    if points.shape[0] < 4:
+        raise ValueError("At least 4 points are required for sphere fitting.")
+
+    candidate = _fit_sphere_from_points(points)
+    if candidate is None:
+        center0 = np.asarray(point_cloud.get_center(), dtype=np.float64)
+        radius0 = float(np.mean(np.linalg.norm(points - center0, axis=1)))
+    else:
+        center0, radius0 = candidate
+
+    if radius0 <= 0 or not np.isfinite(radius0):
+        raise ValueError("Invalid initial radius for nonlinear sphere fitting.")
+
+    def residual(params: np.ndarray) -> np.ndarray:
+        center = np.asarray(params[:3], dtype=np.float64)
+        radius = float(params[3])
+        return np.sum((points - center) ** 2, axis=1) - radius**2
+
+    initial = np.asarray([center0[0], center0[1], center0[2], abs(radius0)], dtype=np.float64)
+    try:
+        optimized = scipy_optimize.least_squares(
+            residual,
+            initial,
+            max_nfev=2000,
+        )
+    except Exception as exc:
+        raise ValueError(f"Nonlinear least-squares sphere fitting failed: {exc}") from exc
+
+    if not optimized.success or optimized.x.shape[0] != 4:
+        raise ValueError("Nonlinear least-squares sphere fitting did not converge.")
+    params = np.asarray(optimized.x, dtype=np.float64)
+
+    center = np.asarray(params[:3], dtype=np.float64)
+    radius = abs(float(params[3]))
     return _build_sphere_result(
         point_cloud=point_cloud,
         center=center,

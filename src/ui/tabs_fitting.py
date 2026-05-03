@@ -22,6 +22,7 @@ from utils import (
     run_quadric_surface_fitting,
     run_region_growing_segmentation,
     run_sphere_least_squares,
+    run_sphere_nonlinear_least_squares,
     run_sphere_segmentation,
 )
 
@@ -900,14 +901,16 @@ def _render_sphere_fit_module() -> None:
 
     st.info(
         "算法流程：RANSAC 会随机采样 4 个点生成候选球，并选择内点最多的球；"
-        "最小二乘会使用全部点一次性估计球心和半径，再按半径残差筛选内点。\n\n"
+        "线性最小二乘会使用全部点一次性估计球心和半径；"
+        "非线性最小二乘会先用线性结果作为初值，再通过迭代优化精化球心和半径。\n\n"
         "理解方式：RANSAC 更适合包含明显离群点或背景点的场景；"
-        "最小二乘更适合输入点云整体就是球面或球面局部，且噪声较小、离群点较少的场景。"
+        "线性/非线性最小二乘更适合输入点云整体就是球面或球面局部，且噪声较小、离群点较少的场景。"
     )
 
     sphere_method_labels = {
         "ransac": "RANSAC 球体拟合",
-        "least_squares": "最小二乘球体拟合",
+        "least_squares": "线性最小二乘球体拟合",
+        "nonlinear_least_squares": "非线性最小二乘球体拟合",
     }
     method = st.selectbox(
         "球体拟合方法",
@@ -915,7 +918,7 @@ def _render_sphere_fit_module() -> None:
         format_func=lambda x: sphere_method_labels.get(str(x), str(x)),
         key="sphere_fit_method",
     )
-    st.caption("最小二乘方法对应示例中的空间球拟合思路，会用全部点估计一个整体球。")
+    st.caption("线性最小二乘直接解球参数；非线性最小二乘对应示例中的迭代优化思路，会用全部点精化一个整体球。")
 
     distance_threshold = st.number_input(
         "球拟合距离阈值",
@@ -950,11 +953,18 @@ def _render_sphere_fit_module() -> None:
                     min_inliers=int(min_inliers),
                 )
             else:
-                result = run_sphere_least_squares(
-                    source_current,
-                    distance_threshold=float(distance_threshold),
-                    min_inliers=int(min_inliers),
-                )
+                if method == "least_squares":
+                    result = run_sphere_least_squares(
+                        source_current,
+                        distance_threshold=float(distance_threshold),
+                        min_inliers=int(min_inliers),
+                    )
+                else:
+                    result = run_sphere_nonlinear_least_squares(
+                        source_current,
+                        distance_threshold=float(distance_threshold),
+                        min_inliers=int(min_inliers),
+                    )
         except ValueError as exc:
             st.error(f"球体拟合失败: {exc}")
         else:
@@ -991,7 +1001,15 @@ def _render_sphere_fit_module() -> None:
         if st.button("应用球内点到当前点云", use_container_width=True, key="btn_apply_sphere_fit"):
             _apply_cloud_to_current(
                 cloud=inlier_cloud,
-                op="run_sphere_segmentation" if method == "ransac" else "run_sphere_least_squares",
+                op=(
+                    "run_sphere_segmentation"
+                    if method == "ransac"
+                    else (
+                        "run_sphere_least_squares"
+                        if method == "least_squares"
+                        else "run_sphere_nonlinear_least_squares"
+                    )
+                ),
                 title="球体拟合（更新为球内点）",
                 params={
                     "method": str(method),
