@@ -268,6 +268,11 @@ def test_build_workflow_script_supports_selected_region_growing_regions() -> Non
         ]
     )
 
+    assert "from utils import (" in script
+    assert "    run_region_growing_segmentation," in script
+    assert "import utils as pcutils" not in script
+    assert "pcutils." not in script
+    assert "    run_dbscan_clustering," not in script
     assert "run_region_growing_segmentation(" in script
     assert "_selected_regions = np.asarray([1, 3], dtype=np.int32) - 1" in script
     assert "_selected_indices = np.flatnonzero(_selected_mask).astype(np.int32)" in script

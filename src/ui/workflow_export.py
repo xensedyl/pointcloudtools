@@ -9,7 +9,18 @@ def _literal(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False)
 
 
-def _script_prelude() -> str:
+def _format_utils_imports(import_names: set[str]) -> str:
+    if not import_names:
+        return ""
+
+    lines = ["from utils import ("]
+    lines.extend(f"    {name}," for name in sorted(import_names))
+    lines.append(")")
+    return "\n".join(lines) + "\n"
+
+
+def _script_prelude(import_names: set[str]) -> str:
+    utils_imports = _format_utils_imports(import_names)
     return """\
 from __future__ import annotations
 
@@ -25,45 +36,7 @@ _PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(_PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(_PROJECT_ROOT))
 
-from utils import (
-    apply_axis_aligned_crop,
-    apply_curvature_aware_downsample,
-    apply_farthest_point_downsample,
-    apply_guided_filter,
-    apply_mean_filter,
-    apply_median_filter,
-    apply_pass_through_filter,
-    apply_random_downsample,
-    apply_radius_filter,
-    apply_statistical_filter,
-    apply_uniform_downsample,
-    apply_voxel_downsample,
-    run_dbscan_clustering,
-    run_bounding_boxes,
-    run_convex_hull,
-    run_iss_keypoints,
-    run_normal_angle_keypoints,
-    run_euclidean_clustering,
-    run_fast_euclidean_clustering,
-    run_global_registration,
-    run_icp_registration,
-    run_kmeans_clustering,
-    run_line_least_squares_svd,
-    run_line_least_squares_z_parameter,
-    run_line_segmentation,
-    run_multi_plane_segmentation,
-    run_plane_least_squares_pca,
-    run_plane_least_squares_svd,
-    run_normal_estimation,
-    run_plane_segmentation,
-    run_quadric_surface_fitting,
-    run_region_growing_segmentation,
-    run_surface_curvature,
-    run_sphere_least_squares,
-    run_sphere_nonlinear_least_squares,
-    run_sphere_segmentation,
-    segment_by_curvature_range,
-)
+""" + utils_imports + """
 
 
 def _select_non_noise(point_cloud: o3d.geometry.PointCloud, labels: np.ndarray) -> o3d.geometry.PointCloud:
@@ -134,6 +107,100 @@ def main() -> None:
 if __name__ == "__main__":
     main()
 """
+
+
+def _required_source_imports(step: dict[str, Any]) -> set[str]:
+    op = step.get("op")
+    params = step.get("params", {})
+
+    direct_ops = {
+        "apply_statistical_filter",
+        "apply_guided_filter",
+        "apply_mean_filter",
+        "apply_median_filter",
+        "apply_radius_filter",
+        "apply_pass_through_filter",
+        "apply_voxel_downsample",
+        "apply_uniform_downsample",
+        "apply_random_downsample",
+        "apply_farthest_point_downsample",
+        "apply_curvature_aware_downsample",
+        "apply_axis_aligned_crop",
+        "run_plane_least_squares_pca",
+        "run_plane_least_squares_svd",
+        "run_multi_plane_segmentation",
+        "run_line_segmentation",
+        "run_line_least_squares_svd",
+        "run_line_least_squares_z_parameter",
+        "run_sphere_segmentation",
+        "run_sphere_least_squares",
+        "run_sphere_nonlinear_least_squares",
+        "run_quadric_surface_fitting",
+        "run_normal_estimation",
+        "run_bounding_boxes",
+        "run_iss_keypoints",
+        "run_normal_angle_keypoints",
+    }
+    if op in direct_ops:
+        return {op}
+
+    if op == "run_plane_segmentation":
+        if params.get("method") == "pca_lsq":
+            return {"run_plane_least_squares_pca"}
+        return {"run_plane_segmentation"}
+    if op in {
+        "run_region_growing_segmentation_select_non_noise",
+        "run_region_growing_segmentation_select_regions",
+    }:
+        return {"run_region_growing_segmentation"}
+    if op in {
+        "run_convex_hull_vertices",
+        "remove_convex_hull_vertices",
+        "keep_convex_hull_interior_points",
+    }:
+        return {"run_convex_hull"}
+    if op == "segment_by_curvature_range":
+        return {"run_surface_curvature", "segment_by_curvature_range"}
+    if op in {
+        "run_dbscan_clustering_select_non_noise",
+        "run_dbscan_clustering_select_clusters",
+    }:
+        return {"run_dbscan_clustering"}
+    if op in {
+        "run_kmeans_clustering_select_all",
+        "run_kmeans_clustering_select_clusters",
+    }:
+        return {"run_kmeans_clustering"}
+    if op in {
+        "run_euclidean_clustering_select_non_noise",
+        "run_euclidean_clustering_select_clusters",
+    }:
+        return {"run_euclidean_clustering"}
+    if op in {
+        "run_fast_euclidean_clustering_select_non_noise",
+        "run_fast_euclidean_clustering_select_clusters",
+    }:
+        return {"run_fast_euclidean_clustering"}
+    if op == "run_multi_plane_segmentation_select_planes":
+        return {"run_multi_plane_segmentation"}
+    return set()
+
+
+def _required_registration_imports(step: dict[str, Any]) -> set[str]:
+    op = step.get("op")
+    if op in {"run_global_registration", "run_icp_registration"}:
+        return {op}
+    return set()
+
+
+def _required_utils_imports(workflow_steps: list[dict[str, Any]]) -> set[str]:
+    import_names: set[str] = set()
+    for step in workflow_steps:
+        if step.get("category") == "registration":
+            import_names.update(_required_registration_imports(step))
+        else:
+            import_names.update(_required_source_imports(step))
+    return import_names
 
 
 def _emit_source_step(step: dict[str, Any]) -> list[str]:
@@ -629,7 +696,7 @@ def _emit_registration_step(step: dict[str, Any]) -> list[str]:
 
 
 def build_workflow_script(workflow_steps: list[dict[str, Any]]) -> str:
-    lines: list[str] = [_script_prelude().rstrip()]
+    lines: list[str] = [_script_prelude(_required_utils_imports(workflow_steps)).rstrip()]
 
     for idx, step in enumerate(workflow_steps, start=1):
         title = step.get("title") or step.get("op") or "step"
