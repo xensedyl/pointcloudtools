@@ -5,6 +5,7 @@ import numpy as np
 import streamlit as st
 
 from utils import (
+    build_circle3d_fit_figure,
     build_line_fit_figure,
     build_plane_fit_figure,
     build_point_cloud_figure,
@@ -12,6 +13,9 @@ from utils import (
     build_sphere_fit_figure,
     clone_point_cloud,
     point_clouds_to_zip_bytes,
+    run_circle3d_indirect_adjustment,
+    run_circle3d_least_squares,
+    run_circle3d_nonlinear_least_squares,
     run_line_segmentation,
     run_line_least_squares_svd,
     run_line_least_squares_z_parameter,
@@ -678,6 +682,146 @@ def _render_line_fit_module() -> None:
             )
 
 
+def _render_circle3d_fit_module() -> None:
+    source_current = st.session_state.source_current
+    if source_current is None:
+        st.info("请先加载源点云。")
+        return
+
+    st.info(
+        "算法流程：先用 SVD/PCA 估计当前点云所在的最佳拟合平面，再把点投影到该平面的局部二维坐标系。"
+        "随后在局部二维坐标里拟合圆，最后把圆心和圆周重新映射回三维空间显示。\n\n"
+        "理解方式：这个功能适合拟合三维空间中任意姿态的圆、圆环、截面圆或倾斜圆轮廓。"
+        "距离阈值同时考虑点到圆周的径向误差和点偏离拟合平面的误差，因此离平面太远或离圆周太远的点都不会被判定为圆内点。"
+        "方法一和方法二都是线性最小二乘，速度快；方法三使用 SciPy 非线性最小二乘，会先用线性结果作为初值再迭代精化。"
+    )
+
+    circle_method_labels = {
+        "least_squares": "方法一：代数最小二乘空间圆",
+        "indirect_adjustment": "方法二：间接平差空间圆",
+        "nonlinear_least_squares": "方法三：非线性最小二乘空间圆",
+    }
+    method = st.selectbox(
+        "空间圆拟合方法",
+        options=list(circle_method_labels.keys()),
+        format_func=lambda x: circle_method_labels.get(str(x), str(x)),
+        key="circle3d_fit_method",
+    )
+    st.caption(
+        "方法一：在局部二维坐标中构建线性方程直接求圆心和半径；"
+        "方法二：在局部二维坐标中使用间接平差形式构建法方程；"
+        "方法三：使用非线性最小二乘优化圆心和半径，适合需要进一步精化的场景。"
+    )
+
+    distance_threshold = st.number_input(
+        "圆周距离阈值",
+        min_value=0.00000001,
+        max_value=1000.0,
+        value=0.01,
+        step=0.0005,
+        format=UI_FLOAT_FORMAT,
+        key="circle3d_distance_threshold",
+    )
+    st.caption("圆周距离阈值：综合点到拟合圆周的径向误差和点到圆所在平面的距离。阈值越大，保留的圆附近点越多。")
+
+    min_inliers = st.number_input(
+        "最小圆内点数",
+        min_value=3,
+        max_value=200000000,
+        value=30,
+        step=1,
+        key="circle3d_min_inliers",
+    )
+    st.caption("最小圆内点数：筛选出的圆内点少于该数量时，认为当前点云中没有稳定的空间圆结构。")
+
+    if st.button("计算空间圆拟合", use_container_width=True, key="btn_run_circle3d_fit"):
+        try:
+            if method == "least_squares":
+                result = run_circle3d_least_squares(
+                    source_current,
+                    distance_threshold=float(distance_threshold),
+                    min_inliers=int(min_inliers),
+                )
+            elif method == "indirect_adjustment":
+                result = run_circle3d_indirect_adjustment(
+                    source_current,
+                    distance_threshold=float(distance_threshold),
+                    min_inliers=int(min_inliers),
+                )
+            else:
+                result = run_circle3d_nonlinear_least_squares(
+                    source_current,
+                    distance_threshold=float(distance_threshold),
+                    min_inliers=int(min_inliers),
+                )
+        except ValueError as exc:
+            st.error(f"空间圆拟合失败: {exc}")
+        else:
+            st.session_state.circle3d_center = result.center
+            st.session_state.circle3d_radius = result.radius
+            st.session_state.circle3d_normal = result.normal
+            st.session_state.circle3d_basis_u = result.basis_u
+            st.session_state.circle3d_basis_v = result.basis_v
+            st.session_state.circle3d_inlier_cloud = result.inlier_cloud
+            st.session_state.circle3d_outlier_cloud = result.outlier_cloud
+            st.session_state.circle3d_rmse = result.rmse
+
+            cx, cy, cz = result.center.tolist()
+            nx, ny, nz = result.normal.tolist()
+            st.success(
+                f"空间圆拟合完成 ({circle_method_labels.get(str(method), str(method))}): "
+                f"center=({cx:.6f}, {cy:.6f}, {cz:.6f}), "
+                f"radius={result.radius:.6f}, "
+                f"normal=({nx:.6f}, {ny:.6f}, {nz:.6f}), "
+                f"inlier_ratio={result.inlier_ratio * 100:.2f}%, "
+                f"RMSE={result.rmse:.6f}"
+            )
+
+    inlier_cloud = st.session_state.circle3d_inlier_cloud
+    center = st.session_state.circle3d_center
+    radius = st.session_state.circle3d_radius
+    basis_u = st.session_state.circle3d_basis_u
+    basis_v = st.session_state.circle3d_basis_v
+    if inlier_cloud is not None and center is not None and radius is not None and basis_u is not None and basis_v is not None:
+        st.plotly_chart(
+            build_circle3d_fit_figure(
+                source_cloud=source_current,
+                inlier_cloud=inlier_cloud,
+                center=np.asarray(center, dtype=float),
+                radius=float(radius),
+                basis_u=np.asarray(basis_u, dtype=float),
+                basis_v=np.asarray(basis_v, dtype=float),
+                title="空间圆拟合结果（红色点=圆内点，蓝色线=拟合圆）",
+            ),
+            use_container_width=True,
+        )
+        if st.session_state.circle3d_rmse is not None:
+            st.caption(f"拟合 RMSE: {float(st.session_state.circle3d_rmse):.6f}")
+
+        st.markdown("**更新当前点云**")
+        if st.button("应用圆内点到当前点云", use_container_width=True, key="btn_apply_circle3d_fit"):
+            _apply_cloud_to_current(
+                cloud=inlier_cloud,
+                op=(
+                    "run_circle3d_least_squares"
+                    if method == "least_squares"
+                    else (
+                        "run_circle3d_indirect_adjustment"
+                        if method == "indirect_adjustment"
+                        else "run_circle3d_nonlinear_least_squares"
+                    )
+                ),
+                title="空间圆拟合（更新为圆内点）",
+                params={
+                    "method": str(method),
+                    "distance_threshold": float(distance_threshold),
+                    "min_inliers": int(min_inliers),
+                    "select": "inlier",
+                },
+                success_message="已将圆内点应用到当前点云。",
+            )
+
+
 def _render_region_growing_module() -> None:
     source_current = st.session_state.source_current
     if source_current is None:
@@ -1160,8 +1304,8 @@ def _render_quadric_surface_fit_module() -> None:
 def render_fitting_tab() -> None:
     st.subheader("点云拟合")
 
-    plane_tab, multi_plane_tab, line_tab, quadric_tab, region_tab, sphere_tab = st.tabs(
-        ["平面拟合", "多平面分割", "空间直线拟合", "二次曲面拟合", "区域生长分割", "球体拟合"]
+    plane_tab, multi_plane_tab, line_tab, circle3d_tab, quadric_tab, region_tab, sphere_tab = st.tabs(
+        ["平面拟合", "多平面分割", "空间直线拟合", "空间圆拟合", "二次曲面拟合", "区域生长分割", "球体拟合"]
     )
 
     with plane_tab:
@@ -1172,6 +1316,9 @@ def render_fitting_tab() -> None:
 
     with line_tab:
         _render_line_fit_module()
+
+    with circle3d_tab:
+        _render_circle3d_fit_module()
 
     with quadric_tab:
         _render_quadric_surface_fit_module()

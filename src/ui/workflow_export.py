@@ -129,6 +129,9 @@ def _required_source_imports(step: dict[str, Any]) -> set[str]:
         "run_plane_least_squares_pca",
         "run_plane_least_squares_svd",
         "run_multi_plane_segmentation",
+        "run_circle3d_indirect_adjustment",
+        "run_circle3d_least_squares",
+        "run_circle3d_nonlinear_least_squares",
         "run_line_segmentation",
         "run_line_least_squares_svd",
         "run_line_least_squares_z_parameter",
@@ -363,6 +366,30 @@ def _emit_source_step(step: dict[str, Any]) -> list[str]:
             f"min_inliers={_literal(params.get('min_inliers'))})"
         )
         lines.append("    current = _line_result.inlier_cloud")
+    elif op == "run_circle3d_least_squares":
+        lines.append(
+            "    _circle3d_result = run_circle3d_least_squares("
+            "current, "
+            f"distance_threshold={_literal(params.get('distance_threshold'))}, "
+            f"min_inliers={_literal(params.get('min_inliers'))})"
+        )
+        lines.append("    current = _circle3d_result.inlier_cloud")
+    elif op == "run_circle3d_indirect_adjustment":
+        lines.append(
+            "    _circle3d_result = run_circle3d_indirect_adjustment("
+            "current, "
+            f"distance_threshold={_literal(params.get('distance_threshold'))}, "
+            f"min_inliers={_literal(params.get('min_inliers'))})"
+        )
+        lines.append("    current = _circle3d_result.inlier_cloud")
+    elif op == "run_circle3d_nonlinear_least_squares":
+        lines.append(
+            "    _circle3d_result = run_circle3d_nonlinear_least_squares("
+            "current, "
+            f"distance_threshold={_literal(params.get('distance_threshold'))}, "
+            f"min_inliers={_literal(params.get('min_inliers'))})"
+        )
+        lines.append("    current = _circle3d_result.inlier_cloud")
     elif op == "run_region_growing_segmentation_select_non_noise":
         lines.append(
             "    _region_result = run_region_growing_segmentation("

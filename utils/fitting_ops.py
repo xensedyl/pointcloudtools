@@ -57,6 +57,21 @@ class LineFitResult:
 
 
 @dataclass(slots=True)
+class Circle3DFitResult:
+    center: np.ndarray
+    radius: float
+    normal: np.ndarray
+    basis_u: np.ndarray
+    basis_v: np.ndarray
+    inlier_indices: np.ndarray
+    inlier_ratio: float
+    inlier_cloud: o3d.geometry.PointCloud
+    outlier_cloud: o3d.geometry.PointCloud
+    rmse: float
+    residuals: np.ndarray
+
+
+@dataclass(slots=True)
 class QuadricSurfaceFitResult:
     coefficients: np.ndarray
     dependent_axis: str
@@ -516,6 +531,271 @@ def run_line_segmentation(
         point_cloud=point_cloud,
         direction=np.asarray(best_direction, dtype=float),
         point_on_line=np.asarray(best_point, dtype=float),
+        distance_threshold=distance_threshold,
+        min_inliers=min_inliers,
+    )
+
+
+# ---------------------------------------------------------------------------
+# 3D circle fitting
+# ---------------------------------------------------------------------------
+
+def _fit_circle_plane(points: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray] | None:
+    if points.shape[0] < 3:
+        return None
+    origin = np.mean(points, axis=0)
+    centered = points - origin
+    try:
+        _, _, vh = np.linalg.svd(centered, full_matrices=False)
+    except np.linalg.LinAlgError:
+        return None
+    if vh.shape[0] < 3:
+        return None
+
+    basis_u = np.asarray(vh[0], dtype=np.float64)
+    basis_v = np.asarray(vh[1], dtype=np.float64)
+    normal = np.asarray(vh[2], dtype=np.float64)
+    if min(np.linalg.norm(basis_u), np.linalg.norm(basis_v), np.linalg.norm(normal)) <= 1e-12:
+        return None
+    basis_u = basis_u / np.linalg.norm(basis_u)
+    normal = normal / np.linalg.norm(normal)
+    basis_v = np.cross(normal, basis_u)
+    basis_v_norm = float(np.linalg.norm(basis_v))
+    if basis_v_norm <= 1e-12:
+        return None
+    basis_v = basis_v / basis_v_norm
+    return origin, basis_u, basis_v, normal
+
+
+def _project_to_circle_plane(
+    points: np.ndarray,
+    origin: np.ndarray,
+    basis_u: np.ndarray,
+    basis_v: np.ndarray,
+) -> np.ndarray:
+    offsets = points - origin
+    return np.column_stack([offsets @ basis_u, offsets @ basis_v])
+
+
+def _fit_circle2d_algebraic(xy: np.ndarray, method: str) -> tuple[np.ndarray, float] | None:
+    xy = np.asarray(xy, dtype=np.float64)
+    x = xy[:, 0]
+    y = xy[:, 1]
+    if method == "indirect_adjustment":
+        design = np.column_stack([2.0 * x, 2.0 * y, np.ones(xy.shape[0])])
+        rhs = x**2 + y**2
+    else:
+        design = np.column_stack([x, y, np.ones(xy.shape[0])])
+        rhs = -(x**2 + y**2)
+
+    try:
+        params, _, rank, _ = np.linalg.lstsq(design, rhs, rcond=None)
+    except np.linalg.LinAlgError:
+        return None
+
+    if rank < 3:
+        return None
+
+    if method == "indirect_adjustment":
+        center = np.asarray([params[0], params[1]], dtype=np.float64)
+        radius_sq = float(params[0] ** 2 + params[1] ** 2 + params[2])
+    else:
+        center = np.asarray([-0.5 * params[0], -0.5 * params[1]], dtype=np.float64)
+        radius_sq = float(center[0] ** 2 + center[1] ** 2 - params[2])
+
+    if radius_sq <= 0 or not np.all(np.isfinite(center)):
+        return None
+
+    radius = float(np.sqrt(radius_sq))
+    if not np.isfinite(radius):
+        return None
+
+    return center, radius
+
+
+def _build_circle3d_result(
+    point_cloud: o3d.geometry.PointCloud,
+    plane_origin: np.ndarray,
+    basis_u: np.ndarray,
+    basis_v: np.ndarray,
+    normal: np.ndarray,
+    center_2d: np.ndarray,
+    radius: float,
+    distance_threshold: float,
+    min_inliers: int,
+) -> Circle3DFitResult:
+    points = np.asarray(point_cloud.points, dtype=np.float64)
+    center_2d = np.asarray(center_2d, dtype=np.float64)
+    center = np.asarray(plane_origin + center_2d[0] * basis_u + center_2d[1] * basis_v, dtype=np.float64)
+    radius = float(radius)
+    if center.shape != (3,) or not np.all(np.isfinite(center)):
+        raise ValueError("Invalid circle center.")
+    if radius <= 0 or not np.isfinite(radius):
+        raise ValueError("Invalid circle radius.")
+
+    offsets = points - center
+    radial_distance = np.linalg.norm(np.column_stack([offsets @ basis_u, offsets @ basis_v]), axis=1)
+    plane_distance = np.abs(offsets @ normal)
+    residuals = np.sqrt((radial_distance - radius) ** 2 + plane_distance**2)
+    inlier_indices = np.flatnonzero(residuals <= distance_threshold).astype(np.int32)
+    if inlier_indices.size < min_inliers:
+        raise ValueError("Detected circle has too few inliers. Lower min_inliers or tune threshold.")
+
+    inlier_cloud = point_cloud.select_by_index(inlier_indices.tolist())
+    outlier_cloud = point_cloud.select_by_index(inlier_indices.tolist(), invert=True)
+    inlier_ratio = float(inlier_indices.size / max(1, points.shape[0]))
+    rmse = float(np.sqrt(np.mean(residuals**2)))
+
+    return Circle3DFitResult(
+        center=center,
+        radius=radius,
+        normal=np.asarray(normal, dtype=np.float64),
+        basis_u=np.asarray(basis_u, dtype=np.float64),
+        basis_v=np.asarray(basis_v, dtype=np.float64),
+        inlier_indices=inlier_indices,
+        inlier_ratio=inlier_ratio,
+        inlier_cloud=inlier_cloud,
+        outlier_cloud=outlier_cloud,
+        rmse=rmse,
+        residuals=np.asarray(residuals, dtype=np.float64),
+    )
+
+
+def _prepare_circle3d_inputs(
+    point_cloud: o3d.geometry.PointCloud,
+    distance_threshold: float,
+    min_inliers: int,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    if point_cloud.is_empty():
+        raise ValueError("Point cloud is empty.")
+    if distance_threshold <= 0:
+        raise ValueError("distance_threshold must be > 0")
+    if min_inliers < 3:
+        raise ValueError("min_inliers must be >= 3")
+
+    points = np.asarray(point_cloud.points, dtype=np.float64)
+    if points.shape[0] < 3:
+        raise ValueError("At least 3 points are required for 3D circle fitting.")
+
+    plane = _fit_circle_plane(points)
+    if plane is None:
+        raise ValueError("3D circle plane fitting failed. Check whether points are degenerate.")
+    plane_origin, basis_u, basis_v, normal = plane
+    xy = _project_to_circle_plane(points, plane_origin, basis_u, basis_v)
+    return points, xy, plane_origin, basis_u, basis_v, normal
+
+
+def run_circle3d_least_squares(
+    point_cloud: o3d.geometry.PointCloud,
+    distance_threshold: float,
+    min_inliers: int = 3,
+) -> Circle3DFitResult:
+    """Fit a circle on its best-fit 3D plane using algebraic least squares."""
+    _, xy, plane_origin, basis_u, basis_v, normal = _prepare_circle3d_inputs(
+        point_cloud,
+        distance_threshold=distance_threshold,
+        min_inliers=min_inliers,
+    )
+
+    candidate = _fit_circle2d_algebraic(xy, method="algebraic")
+    if candidate is None:
+        raise ValueError("3D circle least-squares fitting failed. Check whether points are degenerate.")
+
+    center_2d, radius = candidate
+    return _build_circle3d_result(
+        point_cloud=point_cloud,
+        plane_origin=plane_origin,
+        basis_u=basis_u,
+        basis_v=basis_v,
+        normal=normal,
+        center_2d=center_2d,
+        radius=radius,
+        distance_threshold=distance_threshold,
+        min_inliers=min_inliers,
+    )
+
+
+def run_circle3d_indirect_adjustment(
+    point_cloud: o3d.geometry.PointCloud,
+    distance_threshold: float,
+    min_inliers: int = 3,
+) -> Circle3DFitResult:
+    """Fit a circle on its best-fit 3D plane using indirect-adjustment normal equations."""
+    _, xy, plane_origin, basis_u, basis_v, normal = _prepare_circle3d_inputs(
+        point_cloud,
+        distance_threshold=distance_threshold,
+        min_inliers=min_inliers,
+    )
+
+    candidate = _fit_circle2d_algebraic(xy, method="indirect_adjustment")
+    if candidate is None:
+        raise ValueError("3D circle indirect-adjustment fitting failed. Check whether points are degenerate.")
+
+    center_2d, radius = candidate
+    return _build_circle3d_result(
+        point_cloud=point_cloud,
+        plane_origin=plane_origin,
+        basis_u=basis_u,
+        basis_v=basis_v,
+        normal=normal,
+        center_2d=center_2d,
+        radius=radius,
+        distance_threshold=distance_threshold,
+        min_inliers=min_inliers,
+    )
+
+
+def run_circle3d_nonlinear_least_squares(
+    point_cloud: o3d.geometry.PointCloud,
+    distance_threshold: float,
+    min_inliers: int = 3,
+) -> Circle3DFitResult:
+    """Fit a 3D circle by nonlinear least squares on the best-fit local plane."""
+    _, xy, plane_origin, basis_u, basis_v, normal = _prepare_circle3d_inputs(
+        point_cloud,
+        distance_threshold=distance_threshold,
+        min_inliers=min_inliers,
+    )
+
+    candidate = _fit_circle2d_algebraic(xy, method="algebraic")
+    if candidate is None:
+        center0 = np.mean(xy, axis=0)
+        radius0 = float(np.mean(np.linalg.norm(xy - center0, axis=1)))
+    else:
+        center0, radius0 = candidate
+
+    if radius0 <= 0 or not np.isfinite(radius0):
+        raise ValueError("Invalid initial radius for nonlinear 3D circle fitting.")
+
+    def residual(params: np.ndarray) -> np.ndarray:
+        center = np.asarray(params[:2], dtype=np.float64)
+        radius = float(params[2])
+        return np.sum((xy - center) ** 2, axis=1) - radius**2
+
+    initial = np.asarray([center0[0], center0[1], abs(radius0)], dtype=np.float64)
+    try:
+        optimized = scipy_optimize.least_squares(
+            residual,
+            initial,
+            max_nfev=2000,
+        )
+    except Exception as exc:
+        raise ValueError(f"Nonlinear least-squares 3D circle fitting failed: {exc}") from exc
+
+    if not optimized.success or optimized.x.shape[0] != 3:
+        raise ValueError("Nonlinear least-squares 3D circle fitting did not converge.")
+
+    params = np.asarray(optimized.x, dtype=np.float64)
+    center_2d = np.asarray(params[:2], dtype=np.float64)
+    radius = abs(float(params[2]))
+    return _build_circle3d_result(
+        point_cloud=point_cloud,
+        plane_origin=plane_origin,
+        basis_u=basis_u,
+        basis_v=basis_v,
+        normal=normal,
+        center_2d=center_2d,
+        radius=radius,
         distance_threshold=distance_threshold,
         min_inliers=min_inliers,
     )

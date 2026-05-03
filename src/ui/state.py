@@ -52,6 +52,14 @@ def init_state() -> None:
         "line_outlier_cloud": None,
         "line_direction": None,
         "line_point": None,
+        "circle3d_inlier_cloud": None,
+        "circle3d_outlier_cloud": None,
+        "circle3d_center": None,
+        "circle3d_radius": None,
+        "circle3d_normal": None,
+        "circle3d_basis_u": None,
+        "circle3d_basis_v": None,
+        "circle3d_rmse": None,
         "multi_plane_result_cloud": None,
         "multi_plane_remaining_cloud": None,
         "multi_plane_plane_clouds": None,
@@ -205,6 +213,14 @@ def clear_analysis_state() -> None:
     st.session_state.line_outlier_cloud = None
     st.session_state.line_direction = None
     st.session_state.line_point = None
+    st.session_state.circle3d_inlier_cloud = None
+    st.session_state.circle3d_outlier_cloud = None
+    st.session_state.circle3d_center = None
+    st.session_state.circle3d_radius = None
+    st.session_state.circle3d_normal = None
+    st.session_state.circle3d_basis_u = None
+    st.session_state.circle3d_basis_v = None
+    st.session_state.circle3d_rmse = None
     st.session_state.multi_plane_result_cloud = None
     st.session_state.multi_plane_remaining_cloud = None
     st.session_state.multi_plane_plane_clouds = None

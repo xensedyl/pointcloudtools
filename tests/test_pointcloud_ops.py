@@ -27,6 +27,9 @@ from utils.io_utils import load_point_cloud_from_upload, point_cloud_to_bytes
 from utils.io_utils import point_clouds_to_zip_bytes
 from src.ui.workflow_export import build_workflow_script
 from utils.fitting_ops import (
+    run_circle3d_indirect_adjustment,
+    run_circle3d_least_squares,
+    run_circle3d_nonlinear_least_squares,
     run_line_least_squares_svd,
     run_line_least_squares_z_parameter,
     run_line_segmentation,
@@ -59,6 +62,21 @@ def _build_planar_cloud(grid_size: int = 7, z_value: float = 0.0) -> o3d.geometr
     zz = np.full_like(xx, fill_value=z_value, dtype=float)
     points = np.column_stack([xx.reshape(-1), yy.reshape(-1), zz.reshape(-1)])
     return _build_point_cloud(points.astype(float))
+
+
+def _build_space_circle_points(
+    center: np.ndarray,
+    radius: float,
+    basis_u: np.ndarray,
+    basis_v: np.ndarray,
+    count: int = 180,
+) -> np.ndarray:
+    theta = np.linspace(0.0, 2.0 * np.pi, count, endpoint=False)
+    return (
+        center.reshape(1, 3)
+        + radius * np.cos(theta).reshape(-1, 1) * basis_u.reshape(1, 3)
+        + radius * np.sin(theta).reshape(-1, 1) * basis_v.reshape(1, 3)
+    )
 
 
 def _sample_ascii_pcd_bytes() -> bytes:
@@ -276,6 +294,30 @@ def test_build_workflow_script_supports_selected_region_growing_regions() -> Non
     assert "run_region_growing_segmentation(" in script
     assert "_selected_regions = np.asarray([1, 3], dtype=np.int32) - 1" in script
     assert "_selected_indices = np.flatnonzero(_selected_mask).astype(np.int32)" in script
+
+
+def test_build_workflow_script_supports_circle3d_fit() -> None:
+    script = build_workflow_script(
+        [
+            {
+                "category": "source",
+                "op": "run_circle3d_nonlinear_least_squares",
+                "title": "空间圆拟合（更新为圆内点）",
+                "params": {
+                    "distance_threshold": 0.01,
+                    "min_inliers": 30,
+                    "select": "inlier",
+                },
+            }
+        ]
+    )
+
+    assert "from utils import (" in script
+    assert "    run_circle3d_nonlinear_least_squares," in script
+    assert "run_circle3d_nonlinear_least_squares(" in script
+    assert "current = _circle3d_result.inlier_cloud" in script
+    assert "    run_sphere_least_squares," not in script
+    assert "pcutils." not in script
 
 
 def test_dbscan_output_dimensions_match_input() -> None:
@@ -793,6 +835,86 @@ def test_line_least_squares_z_parameter_returns_line_inlier_subset() -> None:
     assert len(result.outlier_cloud.points) == 0
     assert result.inlier_indices.shape[0] == 120
     assert np.isclose(abs(np.dot(result.direction, expected_direction)), 1.0, atol=1e-6)
+
+
+def test_circle3d_least_squares_recovers_center_radius_and_normal() -> None:
+    expected_center = np.asarray([0.4, -0.25, 0.7], dtype=float)
+    expected_radius = 1.2
+    basis_u = np.asarray([1.0, 1.0, 0.0], dtype=float)
+    basis_u = basis_u / np.linalg.norm(basis_u)
+    expected_normal = np.asarray([0.2, -0.3, 1.0], dtype=float)
+    expected_normal = expected_normal / np.linalg.norm(expected_normal)
+    basis_v = np.cross(expected_normal, basis_u)
+    basis_v = basis_v / np.linalg.norm(basis_v)
+    basis_u = np.cross(basis_v, expected_normal)
+    basis_u = basis_u / np.linalg.norm(basis_u)
+    points = _build_space_circle_points(expected_center, expected_radius, basis_u, basis_v)
+    cloud = _build_point_cloud(points)
+
+    result = run_circle3d_least_squares(
+        cloud,
+        distance_threshold=1e-8,
+        min_inliers=100,
+    )
+
+    assert len(result.inlier_cloud.points) == len(cloud.points)
+    assert len(result.outlier_cloud.points) == 0
+    assert np.allclose(result.center, expected_center, atol=1e-10)
+    assert np.isclose(result.radius, expected_radius, atol=1e-10)
+    assert np.isclose(abs(np.dot(result.normal, expected_normal)), 1.0, atol=1e-10)
+    assert result.rmse < 1e-10
+
+
+def test_circle3d_indirect_adjustment_recovers_center_and_radius() -> None:
+    expected_center = np.asarray([-0.3, 0.55, -0.2], dtype=float)
+    expected_radius = 0.8
+    basis_u = np.asarray([0.5, 0.0, 0.8660254], dtype=float)
+    basis_u = basis_u / np.linalg.norm(basis_u)
+    expected_normal = np.asarray([0.0, 1.0, 0.0], dtype=float)
+    basis_v = np.cross(expected_normal, basis_u)
+    basis_v = basis_v / np.linalg.norm(basis_v)
+    points = _build_space_circle_points(expected_center, expected_radius, basis_u, basis_v)
+    cloud = _build_point_cloud(points)
+
+    result = run_circle3d_indirect_adjustment(
+        cloud,
+        distance_threshold=1e-8,
+        min_inliers=100,
+    )
+
+    assert len(result.inlier_cloud.points) == len(cloud.points)
+    assert len(result.outlier_cloud.points) == 0
+    assert np.allclose(result.center, expected_center, atol=1e-10)
+    assert np.isclose(result.radius, expected_radius, atol=1e-10)
+    assert np.isclose(abs(np.dot(result.normal, expected_normal)), 1.0, atol=1e-10)
+    assert result.rmse < 1e-10
+
+
+def test_circle3d_nonlinear_least_squares_recovers_center_and_radius() -> None:
+    expected_center = np.asarray([0.1, 0.2, 0.3], dtype=float)
+    expected_radius = 1.6
+    expected_normal = np.asarray([1.0, 2.0, 3.0], dtype=float)
+    expected_normal = expected_normal / np.linalg.norm(expected_normal)
+    basis_u = np.asarray([1.0, 0.0, 0.0], dtype=float)
+    basis_u = basis_u - np.dot(basis_u, expected_normal) * expected_normal
+    basis_u = basis_u / np.linalg.norm(basis_u)
+    basis_v = np.cross(expected_normal, basis_u)
+    basis_v = basis_v / np.linalg.norm(basis_v)
+    points = _build_space_circle_points(expected_center, expected_radius, basis_u, basis_v)
+    cloud = _build_point_cloud(points)
+
+    result = run_circle3d_nonlinear_least_squares(
+        cloud,
+        distance_threshold=1e-8,
+        min_inliers=100,
+    )
+
+    assert len(result.inlier_cloud.points) == len(cloud.points)
+    assert len(result.outlier_cloud.points) == 0
+    assert np.allclose(result.center, expected_center, atol=1e-10)
+    assert np.isclose(result.radius, expected_radius, atol=1e-10)
+    assert np.isclose(abs(np.dot(result.normal, expected_normal)), 1.0, atol=1e-10)
+    assert result.rmse < 1e-10
 
 
 def test_region_growing_segmentation_returns_multiple_regions() -> None:

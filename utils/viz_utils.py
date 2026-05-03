@@ -692,6 +692,95 @@ def build_sphere_fit_figure(
     return fig
 
 
+def build_circle3d_fit_figure(
+    source_cloud: o3d.geometry.PointCloud,
+    inlier_cloud: o3d.geometry.PointCloud,
+    center: np.ndarray,
+    radius: float,
+    basis_u: np.ndarray,
+    basis_v: np.ndarray,
+    title: str,
+    max_points: int | None = DEFAULT_MAX_POINTS,
+) -> go.Figure:
+    source_points, _ = _extract_points_and_colors(
+        point_cloud=source_cloud,
+        max_points=max_points,
+        fallback_color=(0.72, 0.72, 0.72),
+    )
+    inlier_points, _ = _extract_points_and_colors(
+        point_cloud=inlier_cloud,
+        max_points=max_points,
+        fallback_color=(0.95, 0.2, 0.2),
+    )
+
+    fig = go.Figure()
+    fig.add_trace(
+        go.Scatter3d(
+            x=source_points[:, 0],
+            y=source_points[:, 1],
+            z=source_points[:, 2],
+            mode="markers",
+            marker={"size": max(1.0, DEFAULT_MARKER_SIZE - 0.2), "opacity": 0.35, "color": "rgb(170,170,170)"},
+            name="All Points",
+        )
+    )
+    fig.add_trace(
+        go.Scatter3d(
+            x=inlier_points[:, 0],
+            y=inlier_points[:, 1],
+            z=inlier_points[:, 2],
+            mode="markers",
+            marker={"size": DEFAULT_MARKER_SIZE, "opacity": 0.9, "color": "rgb(220,60,60)"},
+            name="Circle Inliers",
+        )
+    )
+
+    center = np.asarray(center, dtype=np.float64)
+    radius = float(radius)
+    basis_u = np.asarray(basis_u, dtype=np.float64)
+    basis_v = np.asarray(basis_v, dtype=np.float64)
+    theta = np.linspace(0.0, 2.0 * np.pi, 360)
+    circle_points = (
+        center.reshape(1, 3)
+        + radius * np.cos(theta).reshape(-1, 1) * basis_u.reshape(1, 3)
+        + radius * np.sin(theta).reshape(-1, 1) * basis_v.reshape(1, 3)
+    )
+    fig.add_trace(
+        go.Scatter3d(
+            x=circle_points[:, 0],
+            y=circle_points[:, 1],
+            z=circle_points[:, 2],
+            mode="lines",
+            line={"width": 8, "color": "rgb(45,120,235)"},
+            name="Fitted Circle",
+        )
+    )
+    fig.add_trace(
+        go.Scatter3d(
+            x=[float(center[0])],
+            y=[float(center[1])],
+            z=[float(center[2])],
+            mode="markers",
+            marker={"size": 6, "color": "rgb(40,180,90)", "symbol": "diamond"},
+            name="Center",
+        )
+    )
+
+    scene_points = (
+        np.vstack([source_points, circle_points, center.reshape(1, 3)])
+        if source_points.shape[0] > 0
+        else np.vstack([circle_points, center.reshape(1, 3)])
+    )
+    fig.update_layout(
+        title=title,
+        template="plotly_white",
+        scene=_build_scene(scene_points),
+        margin={"l": 0, "r": 0, "t": 45, "b": 0},
+        legend={"orientation": "h", "yanchor": "bottom", "y": 1.02, "xanchor": "right", "x": 1},
+    )
+    return fig
+
+
 def build_quadric_surface_fit_figure(
     source_cloud: o3d.geometry.PointCloud,
     inlier_cloud: o3d.geometry.PointCloud,

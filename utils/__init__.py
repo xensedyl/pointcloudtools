@@ -58,10 +58,14 @@ from .segmentation_ops import (
     segment_by_curvature_range,
 )
 from .fitting_ops import (
+    Circle3DFitResult,
     LineFitResult,
     MultiPlaneSegmentationResult,
     PlaneFitResult,
     QuadricSurfaceFitResult,
+    run_circle3d_indirect_adjustment,
+    run_circle3d_least_squares,
+    run_circle3d_nonlinear_least_squares,
     run_plane_least_squares_pca,
     run_plane_least_squares_svd,
     SphereFitResult,
@@ -77,6 +81,7 @@ from .fitting_ops import (
 )
 from .viz_utils import (
     build_bounding_box_figure,
+    build_circle3d_fit_figure,
     build_convex_hull_figure,
     build_line_fit_figure,
     build_mesh_keypoints_figure,
@@ -91,6 +96,7 @@ from .viz_utils import (
 __all__ = [
     "CoarseRegistrationResult",
     "BoundingBoxResult",
+    "Circle3DFitResult",
     "ConvexHullResult",
     "CurvatureResult",
     "ISSKeypointResult",
@@ -120,6 +126,7 @@ __all__ = [
     "apply_uniform_downsample",
     "apply_voxel_downsample",
     "build_convex_hull_figure",
+    "build_circle3d_fit_figure",
     "build_line_fit_figure",
     "build_bounding_box_figure",
     "build_mesh_keypoints_figure",
@@ -137,6 +144,9 @@ __all__ = [
     "point_clouds_to_zip_bytes",
     "run_dbscan_clustering",
     "run_bounding_boxes",
+    "run_circle3d_indirect_adjustment",
+    "run_circle3d_least_squares",
+    "run_circle3d_nonlinear_least_squares",
     "run_euclidean_clustering",
     "run_fast_euclidean_clustering",
     "run_kmeans_clustering",
