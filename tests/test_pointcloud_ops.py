@@ -32,6 +32,7 @@ from utils.fitting_ops import (
     run_line_segmentation,
     run_multi_plane_segmentation,
     run_plane_segmentation,
+    run_quadric_surface_fitting,
     run_sphere_segmentation,
 )
 from utils.segmentation_ops import (
@@ -832,3 +833,76 @@ def test_sphere_segmentation_returns_inlier_subset() -> None:
     assert len(result.outlier_cloud.points) == 0
     assert np.allclose(result.center, [0.0, 0.0, 0.0], atol=1e-2)
     assert np.isclose(result.radius, 1.0, atol=1e-2)
+
+
+def test_quadric_surface_fitting_recovers_coefficients() -> None:
+    axis = np.linspace(-1.0, 1.0, 15)
+    xx, yy = np.meshgrid(axis, axis)
+    expected = np.asarray([0.5, -0.2, 0.3, 0.1, -0.4, 1.2], dtype=float)
+    zz = (
+        expected[0] * xx**2
+        + expected[1] * xx * yy
+        + expected[2] * yy**2
+        + expected[3] * xx
+        + expected[4] * yy
+        + expected[5]
+    )
+    cloud = _build_point_cloud(
+        np.column_stack([xx.reshape(-1), yy.reshape(-1), zz.reshape(-1)])
+    )
+
+    result = run_quadric_surface_fitting(
+        cloud,
+        distance_threshold=1e-8,
+        dependent_axis="z",
+    )
+
+    assert len(result.inlier_cloud.points) == len(cloud.points)
+    assert len(result.outlier_cloud.points) == 0
+    assert result.inlier_indices.shape[0] == len(cloud.points)
+    assert np.allclose(result.coefficients, expected, atol=1e-10)
+    assert result.dependent_axis == "z"
+    assert result.independent_axes == ("x", "y")
+    assert result.rmse < 1e-10
+
+
+def test_quadric_surface_fitting_supports_x_and_y_dependent_axes() -> None:
+    axis = np.linspace(-1.0, 1.0, 15)
+    uu, vv = np.meshgrid(axis, axis)
+    expected = np.asarray([0.4, 0.15, -0.2, 0.3, -0.1, 0.7], dtype=float)
+    fitted = (
+        expected[0] * uu**2
+        + expected[1] * uu * vv
+        + expected[2] * vv**2
+        + expected[3] * uu
+        + expected[4] * vv
+        + expected[5]
+    )
+
+    x_cloud = _build_point_cloud(
+        np.column_stack([fitted.reshape(-1), uu.reshape(-1), vv.reshape(-1)])
+    )
+    x_result = run_quadric_surface_fitting(
+        x_cloud,
+        distance_threshold=1e-8,
+        dependent_axis="x",
+    )
+
+    assert np.allclose(x_result.coefficients, expected, atol=1e-10)
+    assert x_result.dependent_axis == "x"
+    assert x_result.independent_axes == ("y", "z")
+    assert x_result.inlier_indices.shape[0] == len(x_cloud.points)
+
+    y_cloud = _build_point_cloud(
+        np.column_stack([uu.reshape(-1), fitted.reshape(-1), vv.reshape(-1)])
+    )
+    y_result = run_quadric_surface_fitting(
+        y_cloud,
+        distance_threshold=1e-8,
+        dependent_axis="y",
+    )
+
+    assert np.allclose(y_result.coefficients, expected, atol=1e-10)
+    assert y_result.dependent_axis == "y"
+    assert y_result.independent_axes == ("x", "z")
+    assert y_result.inlier_indices.shape[0] == len(y_cloud.points)

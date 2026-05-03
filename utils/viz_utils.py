@@ -5,6 +5,7 @@
 - 配准结果双点云对比图（Source / Target）
 - 平面拟合结果可视化（点云 + 半透明拟合平面）
 - 空间直线拟合结果可视化（点云 + 拟合直线）
+- 二次曲面拟合结果可视化（点云 + 半透明拟合曲面）
 - 球体拟合结果可视化（点云 + 半透明拟合球面）
 
 所有函数均支持可选降采样（默认不降采样）。
@@ -679,6 +680,96 @@ def build_sphere_fit_figure(
         title=title,
         template="plotly_white",
         scene=_build_scene(source_points),
+        margin={"l": 0, "r": 0, "t": 45, "b": 0},
+        legend={"orientation": "h", "yanchor": "bottom", "y": 1.02, "xanchor": "right", "x": 1},
+    )
+    return fig
+
+
+def build_quadric_surface_fit_figure(
+    source_cloud: o3d.geometry.PointCloud,
+    inlier_cloud: o3d.geometry.PointCloud,
+    coefficients: np.ndarray,
+    title: str,
+    dependent_axis: str = "z",
+    grid_resolution: int = 50,
+    max_points: int | None = DEFAULT_MAX_POINTS,
+) -> go.Figure:
+    source_points, _ = _extract_points_and_colors(
+        point_cloud=source_cloud,
+        max_points=max_points,
+        fallback_color=(0.72, 0.72, 0.72),
+    )
+    inlier_points, _ = _extract_points_and_colors(
+        point_cloud=inlier_cloud,
+        max_points=max_points,
+        fallback_color=(0.1, 0.65, 0.95),
+    )
+
+    fig = go.Figure()
+    fig.add_trace(
+        go.Scatter3d(
+            x=source_points[:, 0],
+            y=source_points[:, 1],
+            z=source_points[:, 2],
+            mode="markers",
+            marker={"size": max(1.0, DEFAULT_MARKER_SIZE - 0.2), "opacity": 0.3, "color": "rgb(170,170,170)"},
+            name="All Points",
+        )
+    )
+    fig.add_trace(
+        go.Scatter3d(
+            x=inlier_points[:, 0],
+            y=inlier_points[:, 1],
+            z=inlier_points[:, 2],
+            mode="markers",
+            marker={"size": DEFAULT_MARKER_SIZE, "opacity": 0.9, "color": "rgb(45,150,230)"},
+            name="Quadric Inliers",
+        )
+    )
+
+    if inlier_points.shape[0] >= 6:
+        a, b, c, d, e, f = np.asarray(coefficients, dtype=np.float64).tolist()
+        axis = str(dependent_axis).lower()
+        if axis == "x":
+            dep_idx, u_idx, v_idx = 0, 1, 2
+        elif axis == "y":
+            dep_idx, u_idx, v_idx = 1, 0, 2
+        else:
+            dep_idx, u_idx, v_idx = 2, 0, 1
+
+        u_min, u_max = float(inlier_points[:, u_idx].min()), float(inlier_points[:, u_idx].max())
+        v_min, v_max = float(inlier_points[:, v_idx].min()), float(inlier_points[:, v_idx].max())
+        resolution = int(np.clip(grid_resolution, 10, 200))
+        uu, vv = np.meshgrid(
+            np.linspace(u_min, u_max, resolution),
+            np.linspace(v_min, v_max, resolution),
+        )
+        fitted = a * uu**2 + b * uu * vv + c * vv**2 + d * uu + e * vv + f
+        grids = [None, None, None]
+        grids[dep_idx] = fitted
+        grids[u_idx] = uu
+        grids[v_idx] = vv
+        xx, yy, zz = grids
+        fig.add_trace(
+            go.Surface(
+                x=xx,
+                y=yy,
+                z=zz,
+                colorscale="Viridis",
+                showscale=False,
+                opacity=0.38,
+                name="Quadric Surface",
+            )
+        )
+        scene_points = np.vstack([source_points, np.column_stack([xx.reshape(-1), yy.reshape(-1), zz.reshape(-1)])])
+    else:
+        scene_points = source_points
+
+    fig.update_layout(
+        title=title,
+        template="plotly_white",
+        scene=_build_scene(scene_points),
         margin={"l": 0, "r": 0, "t": 45, "b": 0},
         legend={"orientation": "h", "yanchor": "bottom", "y": 1.02, "xanchor": "right", "x": 1},
     )

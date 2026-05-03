@@ -65,6 +65,11 @@ def init_state() -> None:
         "sphere_outlier_cloud": None,
         "sphere_center": None,
         "sphere_radius": None,
+        "quadric_inlier_cloud": None,
+        "quadric_outlier_cloud": None,
+        "quadric_coefficients": None,
+        "quadric_result_dependent_axis": None,
+        "quadric_rmse": None,
         "normal_vectors": None,
         "normal_cloud": None,
         "normal_valid_ratio": None,
@@ -213,6 +218,11 @@ def clear_analysis_state() -> None:
     st.session_state.sphere_outlier_cloud = None
     st.session_state.sphere_center = None
     st.session_state.sphere_radius = None
+    st.session_state.quadric_inlier_cloud = None
+    st.session_state.quadric_outlier_cloud = None
+    st.session_state.quadric_coefficients = None
+    st.session_state.quadric_result_dependent_axis = None
+    st.session_state.quadric_rmse = None
     st.session_state.normal_vectors = None
     st.session_state.normal_cloud = None
     st.session_state.normal_valid_ratio = None

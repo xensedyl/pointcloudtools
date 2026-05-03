@@ -8,6 +8,7 @@ from utils import (
     build_line_fit_figure,
     build_plane_fit_figure,
     build_point_cloud_figure,
+    build_quadric_surface_fit_figure,
     build_sphere_fit_figure,
     clone_point_cloud,
     point_clouds_to_zip_bytes,
@@ -18,6 +19,7 @@ from utils import (
     run_plane_least_squares_pca,
     run_plane_least_squares_svd,
     run_plane_segmentation,
+    run_quadric_surface_fitting,
     run_region_growing_segmentation,
     run_sphere_segmentation,
 )
@@ -968,11 +970,146 @@ def _render_sphere_fit_module() -> None:
             )
 
 
+def _quadric_axis_labels() -> dict[str, str]:
+    return {
+        "z": "z = f(x, y)：适合上下起伏曲面",
+        "x": "x = f(y, z)：适合沿 x 方向展开的侧向曲面",
+        "y": "y = f(x, z)：适合沿 y 方向展开的侧向曲面",
+    }
+
+
+def _quadric_axis_terms(dependent_axis: str) -> tuple[str, str, str]:
+    axis = str(dependent_axis).lower()
+    if axis == "x":
+        return "x", "y", "z"
+    if axis == "y":
+        return "y", "x", "z"
+    return "z", "x", "y"
+
+
+def _format_quadric_equation(coefficients: np.ndarray, dependent_axis: str = "z") -> str:
+    a, b, c, d, e, f = np.asarray(coefficients, dtype=float).tolist()
+    dep, u, v = _quadric_axis_terms(dependent_axis)
+    return (
+        f"{dep} = {a:.6f}{u}^2 "
+        f"{b:+.6f}{u}{v} "
+        f"{c:+.6f}{v}^2 "
+        f"{d:+.6f}{u} "
+        f"{e:+.6f}{v} "
+        f"{f:+.6f}"
+    )
+
+
+def _render_quadric_surface_fit_module() -> None:
+    source_current = st.session_state.source_current
+    if source_current is None:
+        st.info("请先加载源点云。")
+        return
+
+    st.info(
+        "算法流程：把某一个坐标轴作为因变量，另外两个坐标轴作为自变量，"
+        "拟合 u = a*p² + b*pq + c*q² + d*p + e*q + f。"
+        "计算完成后，再用因变量方向的残差筛选曲面内点。\n\n"
+        "注意：这里拟合的是单值函数曲面，不是完整隐式二次曲面。"
+        "如果选择 z=f(x,y)，则同一个 x,y 只能对应一个 z；选择 x=f(y,z) 或 y=f(x,z) 同理。"
+        "因此它适合局部曲面、抛物面、侧向展开曲面等，不适合完整球面、闭合曲面，"
+        "也不适合同一组自变量对应多个因变量值的结构。完整球体建议使用球体拟合。"
+    )
+
+    dependent_axis = st.selectbox(
+        "拟合方向",
+        options=["z", "x", "y"],
+        format_func=lambda x: _quadric_axis_labels().get(str(x), str(x)),
+        key="quadric_dependent_axis",
+    )
+    st.caption(
+        "拟合方向决定哪个坐标轴作为因变量："
+        "z=f(x,y) 适合上下起伏曲面；x=f(y,z) 和 y=f(x,z) 可用于侧向曲面。"
+    )
+
+    distance_threshold = st.number_input(
+        "曲面距离阈值",
+        min_value=0.00000001,
+        max_value=1000.0,
+        value=0.01,
+        step=0.0005,
+        format=UI_FLOAT_FORMAT,
+        key="quadric_distance_threshold",
+    )
+    st.caption(f"曲面距离阈值：使用 {dependent_axis} 方向残差，残差小于该值的点会被视为曲面内点。")
+
+    grid_resolution = st.number_input(
+        "曲面网格分辨率",
+        min_value=10,
+        max_value=200,
+        value=50,
+        step=5,
+        key="quadric_grid_resolution",
+    )
+    st.caption("曲面网格分辨率：只影响前端曲面预览的细腻程度，不影响拟合结果；数值越大显示越细，但渲染更慢。")
+
+    if st.button("计算二次曲面拟合", use_container_width=True, key="btn_run_quadric_fit"):
+        try:
+            result = run_quadric_surface_fitting(
+                source_current,
+                distance_threshold=float(distance_threshold),
+                dependent_axis=str(dependent_axis),
+            )
+        except ValueError as exc:
+            st.error(f"二次曲面拟合失败: {exc}")
+        else:
+            st.session_state.quadric_coefficients = result.coefficients
+            st.session_state.quadric_result_dependent_axis = result.dependent_axis
+            st.session_state.quadric_inlier_cloud = result.inlier_cloud
+            st.session_state.quadric_outlier_cloud = result.outlier_cloud
+            st.session_state.quadric_rmse = result.rmse
+
+            st.success(
+                "二次曲面拟合完成: "
+                f"inlier_ratio={result.inlier_ratio * 100:.2f}%, "
+                f"RMSE={result.rmse:.6f} | "
+                f"{_format_quadric_equation(result.coefficients, result.dependent_axis)}"
+            )
+
+    inlier_cloud = st.session_state.quadric_inlier_cloud
+    coefficients = st.session_state.quadric_coefficients
+    stored_dependent_axis = st.session_state.get("quadric_result_dependent_axis", dependent_axis)
+    if inlier_cloud is not None and coefficients is not None:
+        st.plotly_chart(
+            build_quadric_surface_fit_figure(
+                source_cloud=source_current,
+                inlier_cloud=inlier_cloud,
+                coefficients=np.asarray(coefficients, dtype=float),
+                title="二次曲面拟合结果（蓝色点=曲面内点，半透明面=拟合二次曲面）",
+                dependent_axis=str(stored_dependent_axis),
+                grid_resolution=int(grid_resolution),
+            ),
+            use_container_width=True,
+        )
+        st.caption(_format_quadric_equation(np.asarray(coefficients, dtype=float), str(stored_dependent_axis)))
+        if st.session_state.quadric_rmse is not None:
+            st.caption(f"拟合 RMSE: {float(st.session_state.quadric_rmse):.6f}")
+
+        st.markdown("**更新当前点云**")
+        if st.button("应用曲面内点到当前点云", use_container_width=True, key="btn_apply_quadric_fit"):
+            _apply_cloud_to_current(
+                cloud=inlier_cloud,
+                op="run_quadric_surface_fitting",
+                title="二次曲面拟合（更新为曲面内点）",
+                params={
+                    "dependent_axis": str(stored_dependent_axis),
+                    "distance_threshold": float(distance_threshold),
+                    "select": "inlier",
+                },
+                success_message="已将曲面内点应用到当前点云。",
+            )
+
+
 def render_fitting_tab() -> None:
     st.subheader("点云拟合")
 
-    plane_tab, multi_plane_tab, line_tab, region_tab, sphere_tab = st.tabs(
-        ["平面拟合", "多平面分割", "空间直线拟合", "区域生长分割", "球体拟合"]
+    plane_tab, multi_plane_tab, line_tab, quadric_tab, region_tab, sphere_tab = st.tabs(
+        ["平面拟合", "多平面分割", "空间直线拟合", "二次曲面拟合", "区域生长分割", "球体拟合"]
     )
 
     with plane_tab:
@@ -983,6 +1120,9 @@ def render_fitting_tab() -> None:
 
     with line_tab:
         _render_line_fit_module()
+
+    with quadric_tab:
+        _render_quadric_surface_fit_module()
 
     with region_tab:
         _render_region_growing_module()

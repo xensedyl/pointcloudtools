@@ -7,6 +7,7 @@
 - 多平面分割：基于 RANSAC/PCA/SVD 反复提取多个平面，输出每个平面及剩余点云
 - 空间直线拟合：基于 RANSAC 的 3D 直线检测，输出方向、过线点及内点/外点
 - 空间直线拟合：基于 SVD 或 z 参数方程的最小二乘估计，输出方向、过线点及内点/外点
+- 二次曲面拟合：基于最小二乘拟合 z=ax^2+bxy+cy^2+dx+ey+f，输出系数及内点/外点
 - 球体拟合：基于 RANSAC 的球面检测，输出球心、半径及内点/外点
 """
 from __future__ import annotations
@@ -50,6 +51,19 @@ class LineFitResult:
     inlier_ratio: float
     inlier_cloud: o3d.geometry.PointCloud
     outlier_cloud: o3d.geometry.PointCloud
+
+
+@dataclass(slots=True)
+class QuadricSurfaceFitResult:
+    coefficients: np.ndarray
+    dependent_axis: str
+    independent_axes: tuple[str, str]
+    inlier_indices: np.ndarray
+    inlier_ratio: float
+    inlier_cloud: o3d.geometry.PointCloud
+    outlier_cloud: o3d.geometry.PointCloud
+    rmse: float
+    residuals: np.ndarray
 
 
 @dataclass(slots=True)
@@ -209,6 +223,89 @@ def run_plane_least_squares_svd(
         inlier_ratio=inlier_ratio,
         inlier_cloud=inlier_cloud,
         outlier_cloud=outlier_cloud,
+    )
+
+
+_AXIS_TO_INDEX = {"x": 0, "y": 1, "z": 2}
+
+
+def _quadric_axes(dependent_axis: str) -> tuple[int, int, int, tuple[str, str]]:
+    axis = str(dependent_axis).lower()
+    if axis not in _AXIS_TO_INDEX:
+        raise ValueError("dependent_axis must be one of: x, y, z")
+
+    if axis == "x":
+        return 0, 1, 2, ("y", "z")
+    if axis == "y":
+        return 1, 0, 2, ("x", "z")
+    return 2, 0, 1, ("x", "y")
+
+
+def _evaluate_quadric_surface(
+    points: np.ndarray,
+    coefficients: np.ndarray,
+    dependent_axis: str = "z",
+) -> np.ndarray:
+    a, b, c, d, e, f = np.asarray(coefficients, dtype=np.float64)
+    _, axis_u, axis_v, _ = _quadric_axes(dependent_axis)
+    u = points[:, axis_u]
+    v = points[:, axis_v]
+    return a * u**2 + b * u * v + c * v**2 + d * u + e * v + f
+
+
+def run_quadric_surface_fitting(
+    point_cloud: o3d.geometry.PointCloud,
+    distance_threshold: float,
+    dependent_axis: str = "z",
+) -> QuadricSurfaceFitResult:
+    """Fit one axis as a quadratic function of the other two axes."""
+    if point_cloud.is_empty():
+        raise ValueError("Point cloud is empty.")
+    if distance_threshold <= 0:
+        raise ValueError("distance_threshold must be > 0")
+    axis_dep, axis_u, axis_v, independent_axes = _quadric_axes(dependent_axis)
+
+    points = np.asarray(point_cloud.points, dtype=np.float64)
+    if points.shape[0] < 6:
+        raise ValueError("At least 6 points are required for quadric surface fitting.")
+
+    u = points[:, axis_u]
+    v = points[:, axis_v]
+    target = points[:, axis_dep]
+    design = np.column_stack([u**2, u * v, v**2, u, v, np.ones(points.shape[0])])
+
+    try:
+        coefficients, _, rank, _ = np.linalg.lstsq(design, target, rcond=None)
+    except np.linalg.LinAlgError as exc:
+        raise ValueError(f"Quadric surface fitting failed: {exc}") from exc
+
+    if rank < 6:
+        raise ValueError("Degenerate point distribution for quadric surface fitting.")
+
+    fitted_values = _evaluate_quadric_surface(points, coefficients, dependent_axis=dependent_axis)
+    residuals = target - fitted_values
+    abs_residuals = np.abs(residuals)
+    inlier_indices = np.flatnonzero(abs_residuals <= distance_threshold).astype(np.int32)
+    if inlier_indices.size == 0:
+        raise ValueError(
+            "No points found near fitted quadric surface. Try increasing distance_threshold."
+        )
+
+    inlier_cloud = point_cloud.select_by_index(inlier_indices.tolist())
+    outlier_cloud = point_cloud.select_by_index(inlier_indices.tolist(), invert=True)
+    inlier_ratio = float(inlier_indices.size / max(1, points.shape[0]))
+    rmse = float(np.sqrt(np.mean(residuals**2)))
+
+    return QuadricSurfaceFitResult(
+        coefficients=np.asarray(coefficients, dtype=np.float64),
+        dependent_axis=str(dependent_axis).lower(),
+        independent_axes=independent_axes,
+        inlier_indices=inlier_indices,
+        inlier_ratio=inlier_ratio,
+        inlier_cloud=inlier_cloud,
+        outlier_cloud=outlier_cloud,
+        rmse=rmse,
+        residuals=np.asarray(residuals, dtype=np.float64),
     )
 
 

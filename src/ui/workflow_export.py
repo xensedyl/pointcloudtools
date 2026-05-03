@@ -56,6 +56,7 @@ from utils import (
     run_plane_least_squares_svd,
     run_normal_estimation,
     run_plane_segmentation,
+    run_quadric_surface_fitting,
     run_region_growing_segmentation,
     run_surface_curvature,
     run_sphere_segmentation,
@@ -331,6 +332,14 @@ def _emit_source_step(step: dict[str, Any]) -> list[str]:
             f"min_inliers={_literal(params.get('min_inliers'))})"
         )
         lines.append("    current = _sphere_result.inlier_cloud")
+    elif op == "run_quadric_surface_fitting":
+        lines.append(
+            "    _quadric_result = run_quadric_surface_fitting("
+            "current, "
+            f"distance_threshold={_literal(params.get('distance_threshold'))}, "
+            f"dependent_axis={_literal(params.get('dependent_axis', 'z'))})"
+        )
+        lines.append("    current = _quadric_result.inlier_cloud")
     elif op == "run_normal_estimation":
         normal_lines = [
             "    _normal_result = run_normal_estimation(",

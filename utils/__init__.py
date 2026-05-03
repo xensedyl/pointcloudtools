@@ -61,6 +61,7 @@ from .fitting_ops import (
     LineFitResult,
     MultiPlaneSegmentationResult,
     PlaneFitResult,
+    QuadricSurfaceFitResult,
     run_plane_least_squares_pca,
     run_plane_least_squares_svd,
     SphereFitResult,
@@ -69,6 +70,7 @@ from .fitting_ops import (
     run_line_segmentation,
     run_multi_plane_segmentation,
     run_plane_segmentation,
+    run_quadric_surface_fitting,
     run_sphere_segmentation,
 )
 from .viz_utils import (
@@ -79,6 +81,7 @@ from .viz_utils import (
     build_normal_figure,
     build_plane_fit_figure,
     build_point_cloud_figure,
+    build_quadric_surface_fit_figure,
     build_registration_figure,
     build_sphere_fit_figure,
 )
@@ -121,6 +124,7 @@ __all__ = [
     "build_normal_figure",
     "build_plane_fit_figure",
     "build_point_cloud_figure",
+    "build_quadric_surface_fit_figure",
     "build_registration_figure",
     "build_sphere_fit_figure",
     "clone_point_cloud",
@@ -148,6 +152,7 @@ __all__ = [
     "run_plane_least_squares_pca",
     "run_plane_least_squares_svd",
     "run_plane_segmentation",
+    "run_quadric_surface_fitting",
     "run_surface_curvature",
     "run_sphere_segmentation",
     "segment_by_curvature",
