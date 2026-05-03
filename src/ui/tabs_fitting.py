@@ -21,6 +21,7 @@ from utils import (
     run_plane_segmentation,
     run_quadric_surface_fitting,
     run_region_growing_segmentation,
+    run_sphere_least_squares,
     run_sphere_segmentation,
 )
 
@@ -897,7 +898,24 @@ def _render_sphere_fit_module() -> None:
         st.info("请先加载源点云。")
         return
 
-    st.caption("使用 RANSAC 拟合点云中的球体，并区分球内点与外点。")
+    st.info(
+        "算法流程：RANSAC 会随机采样 4 个点生成候选球，并选择内点最多的球；"
+        "最小二乘会使用全部点一次性估计球心和半径，再按半径残差筛选内点。\n\n"
+        "理解方式：RANSAC 更适合包含明显离群点或背景点的场景；"
+        "最小二乘更适合输入点云整体就是球面或球面局部，且噪声较小、离群点较少的场景。"
+    )
+
+    sphere_method_labels = {
+        "ransac": "RANSAC 球体拟合",
+        "least_squares": "最小二乘球体拟合",
+    }
+    method = st.selectbox(
+        "球体拟合方法",
+        options=list(sphere_method_labels.keys()),
+        format_func=lambda x: sphere_method_labels.get(str(x), str(x)),
+        key="sphere_fit_method",
+    )
+    st.caption("最小二乘方法对应示例中的空间球拟合思路，会用全部点估计一个整体球。")
 
     distance_threshold = st.number_input(
         "球拟合距离阈值",
@@ -908,23 +926,35 @@ def _render_sphere_fit_module() -> None:
         format=UI_FLOAT_FORMAT,
         key="sphere_distance_threshold",
     )
-    num_iterations = st.number_input(
-        "球拟合迭代次数",
-        min_value=10,
-        max_value=200000000,
-        value=5000,
-        step=50,
-    )
+    if method == "ransac":
+        num_iterations = st.number_input(
+            "球拟合迭代次数",
+            min_value=10,
+            max_value=200000000,
+            value=5000,
+            step=50,
+        )
+        st.caption("球拟合迭代次数：RANSAC 随机采样 4 点并评估候选球的最大次数。")
+    else:
+        num_iterations = 0
+        st.caption("最小二乘方法不使用随机迭代次数，会直接用全部点估计球体。")
     min_inliers = st.number_input("最小内点数", min_value=4, max_value=200000000, value=200)
 
     if st.button("计算球体拟合", use_container_width=True, key="btn_run_sphere_fit"):
         try:
-            result = run_sphere_segmentation(
-                source_current,
-                distance_threshold=float(distance_threshold),
-                num_iterations=int(num_iterations),
-                min_inliers=int(min_inliers),
-            )
+            if method == "ransac":
+                result = run_sphere_segmentation(
+                    source_current,
+                    distance_threshold=float(distance_threshold),
+                    num_iterations=int(num_iterations),
+                    min_inliers=int(min_inliers),
+                )
+            else:
+                result = run_sphere_least_squares(
+                    source_current,
+                    distance_threshold=float(distance_threshold),
+                    min_inliers=int(min_inliers),
+                )
         except ValueError as exc:
             st.error(f"球体拟合失败: {exc}")
         else:
@@ -934,9 +964,12 @@ def _render_sphere_fit_module() -> None:
             st.session_state.sphere_outlier_cloud = result.outlier_cloud
 
             cx, cy, cz = result.center.tolist()
+            rmse_text = f", RMSE={result.rmse:.6f}" if result.rmse is not None else ""
             st.success(
-                f"球体拟合完成: center=({cx:.5f}, {cy:.5f}, {cz:.5f}), "
+                f"球体拟合完成 ({sphere_method_labels.get(str(method), str(method))}): "
+                f"center=({cx:.5f}, {cy:.5f}, {cz:.5f}), "
                 f"radius={result.radius:.5f}, inlier_ratio={result.inlier_ratio * 100:.2f}%"
+                f"{rmse_text}"
             )
 
     inlier_cloud = st.session_state.sphere_inlier_cloud
@@ -958,9 +991,10 @@ def _render_sphere_fit_module() -> None:
         if st.button("应用球内点到当前点云", use_container_width=True, key="btn_apply_sphere_fit"):
             _apply_cloud_to_current(
                 cloud=inlier_cloud,
-                op="run_sphere_segmentation",
+                op="run_sphere_segmentation" if method == "ransac" else "run_sphere_least_squares",
                 title="球体拟合（更新为球内点）",
                 params={
+                    "method": str(method),
                     "distance_threshold": float(distance_threshold),
                     "num_iterations": int(num_iterations),
                     "min_inliers": int(min_inliers),

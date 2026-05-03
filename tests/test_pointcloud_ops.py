@@ -33,6 +33,7 @@ from utils.fitting_ops import (
     run_multi_plane_segmentation,
     run_plane_segmentation,
     run_quadric_surface_fitting,
+    run_sphere_least_squares,
     run_sphere_segmentation,
 )
 from utils.segmentation_ops import (
@@ -833,6 +834,32 @@ def test_sphere_segmentation_returns_inlier_subset() -> None:
     assert len(result.outlier_cloud.points) == 0
     assert np.allclose(result.center, [0.0, 0.0, 0.0], atol=1e-2)
     assert np.isclose(result.radius, 1.0, atol=1e-2)
+
+
+def test_sphere_least_squares_returns_sphere_inlier_subset() -> None:
+    phi = np.linspace(0.2, np.pi - 0.2, 12)
+    theta = np.linspace(0.0, 2.0 * np.pi, 24, endpoint=False)
+    pp, tt = np.meshgrid(phi, theta)
+    expected_center = np.asarray([0.4, -0.2, 0.7], dtype=float)
+    expected_radius = 1.5
+    x = expected_center[0] + expected_radius * np.sin(pp) * np.cos(tt)
+    y = expected_center[1] + expected_radius * np.sin(pp) * np.sin(tt)
+    z = expected_center[2] + expected_radius * np.cos(pp)
+    sphere_points = np.column_stack([x.reshape(-1), y.reshape(-1), z.reshape(-1)])
+    cloud = _build_point_cloud(sphere_points.astype(float))
+
+    result = run_sphere_least_squares(
+        cloud,
+        distance_threshold=1e-8,
+        min_inliers=100,
+    )
+
+    assert len(result.inlier_cloud.points) == len(cloud.points)
+    assert len(result.outlier_cloud.points) == 0
+    assert np.allclose(result.center, expected_center, atol=1e-10)
+    assert np.isclose(result.radius, expected_radius, atol=1e-10)
+    assert result.rmse is not None
+    assert result.rmse < 1e-10
 
 
 def test_quadric_surface_fitting_recovers_coefficients() -> None:

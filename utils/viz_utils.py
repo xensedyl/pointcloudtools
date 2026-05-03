@@ -675,11 +675,17 @@ def build_sphere_fit_figure(
             name="Sphere",
         )
     )
+    sphere_points = np.column_stack([xs.reshape(-1), ys.reshape(-1), zs.reshape(-1)])
+    scene_points = (
+        np.vstack([source_points, sphere_points])
+        if source_points.shape[0] > 0
+        else sphere_points
+    )
 
     fig.update_layout(
         title=title,
         template="plotly_white",
-        scene=_build_scene(source_points),
+        scene=_build_scene(scene_points),
         margin={"l": 0, "r": 0, "t": 45, "b": 0},
         legend={"orientation": "h", "yanchor": "bottom", "y": 1.02, "xanchor": "right", "x": 1},
     )

@@ -9,6 +9,7 @@
 - 空间直线拟合：基于 SVD 或 z 参数方程的最小二乘估计，输出方向、过线点及内点/外点
 - 二次曲面拟合：基于最小二乘拟合 z=ax^2+bxy+cy^2+dx+ey+f，输出系数及内点/外点
 - 球体拟合：基于 RANSAC 的球面检测，输出球心、半径及内点/外点
+- 球体拟合：基于最小二乘的球面估计，输出球心、半径及内点/外点
 """
 from __future__ import annotations
 
@@ -41,6 +42,7 @@ class SphereFitResult:
     inlier_ratio: float
     inlier_cloud: o3d.geometry.PointCloud
     outlier_cloud: o3d.geometry.PointCloud
+    rmse: float | None = None
 
 
 @dataclass(slots=True)
@@ -871,6 +873,73 @@ def _fit_sphere_from_points(points: np.ndarray) -> tuple[np.ndarray, float] | No
     return center, radius
 
 
+def _build_sphere_result(
+    point_cloud: o3d.geometry.PointCloud,
+    center: np.ndarray,
+    radius: float,
+    distance_threshold: float,
+    min_inliers: int,
+) -> SphereFitResult:
+    points = np.asarray(point_cloud.points, dtype=np.float64)
+    center = np.asarray(center, dtype=np.float64)
+    radius = float(radius)
+    if center.shape != (3,) or not np.all(np.isfinite(center)):
+        raise ValueError("Invalid sphere center.")
+    if radius <= 0 or not np.isfinite(radius):
+        raise ValueError("Invalid sphere radius.")
+
+    residuals = np.abs(np.linalg.norm(points - center, axis=1) - radius)
+    inlier_indices = np.flatnonzero(residuals <= distance_threshold).astype(np.int32)
+    if inlier_indices.size < min_inliers:
+        raise ValueError("Detected sphere has too few inliers. Lower min_inliers or tune threshold.")
+
+    inlier_cloud = point_cloud.select_by_index(inlier_indices.tolist())
+    outlier_cloud = point_cloud.select_by_index(inlier_indices.tolist(), invert=True)
+    inlier_ratio = float(inlier_indices.size / max(1, points.shape[0]))
+    rmse = float(np.sqrt(np.mean(residuals**2)))
+
+    return SphereFitResult(
+        center=center,
+        radius=radius,
+        inlier_indices=inlier_indices,
+        inlier_ratio=inlier_ratio,
+        inlier_cloud=inlier_cloud,
+        outlier_cloud=outlier_cloud,
+        rmse=rmse,
+    )
+
+
+def run_sphere_least_squares(
+    point_cloud: o3d.geometry.PointCloud,
+    distance_threshold: float,
+    min_inliers: int,
+) -> SphereFitResult:
+    """Fit a sphere to all points by linear least squares."""
+    if point_cloud.is_empty():
+        raise ValueError("Point cloud is empty.")
+    if distance_threshold <= 0:
+        raise ValueError("distance_threshold must be > 0")
+    if min_inliers < 4:
+        raise ValueError("min_inliers must be >= 4")
+
+    points = np.asarray(point_cloud.points, dtype=np.float64)
+    if points.shape[0] < 4:
+        raise ValueError("At least 4 points are required for sphere fitting.")
+
+    candidate = _fit_sphere_from_points(points)
+    if candidate is None:
+        raise ValueError("Least-squares sphere fitting failed. Check whether points are degenerate.")
+
+    center, radius = candidate
+    return _build_sphere_result(
+        point_cloud=point_cloud,
+        center=center,
+        radius=radius,
+        distance_threshold=distance_threshold,
+        min_inliers=min_inliers,
+    )
+
+
 def run_sphere_segmentation(
     point_cloud: o3d.geometry.PointCloud,
     distance_threshold: float,
@@ -930,15 +999,10 @@ def run_sphere_segmentation(
     if best_inliers.size < min_inliers:
         raise ValueError("Detected sphere has too few inliers. Lower min_inliers or tune threshold.")
 
-    inlier_cloud = point_cloud.select_by_index(best_inliers.tolist())
-    outlier_cloud = point_cloud.select_by_index(best_inliers.tolist(), invert=True)
-    inlier_ratio = float(best_inliers.size / max(1, num_points))
-
-    return SphereFitResult(
+    return _build_sphere_result(
+        point_cloud=point_cloud,
         center=np.asarray(best_center, dtype=float),
         radius=float(best_radius),
-        inlier_indices=best_inliers,
-        inlier_ratio=inlier_ratio,
-        inlier_cloud=inlier_cloud,
-        outlier_cloud=outlier_cloud,
+        distance_threshold=distance_threshold,
+        min_inliers=min_inliers,
     )

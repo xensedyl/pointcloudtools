@@ -59,6 +59,7 @@ from utils import (
     run_quadric_surface_fitting,
     run_region_growing_segmentation,
     run_surface_curvature,
+    run_sphere_least_squares,
     run_sphere_segmentation,
     segment_by_curvature_range,
 )
@@ -329,6 +330,14 @@ def _emit_source_step(step: dict[str, Any]) -> list[str]:
             "current, "
             f"distance_threshold={_literal(params.get('distance_threshold'))}, "
             f"num_iterations={_literal(params.get('num_iterations'))}, "
+            f"min_inliers={_literal(params.get('min_inliers'))})"
+        )
+        lines.append("    current = _sphere_result.inlier_cloud")
+    elif op == "run_sphere_least_squares":
+        lines.append(
+            "    _sphere_result = run_sphere_least_squares("
+            "current, "
+            f"distance_threshold={_literal(params.get('distance_threshold'))}, "
             f"min_inliers={_literal(params.get('min_inliers'))})"
         )
         lines.append("    current = _sphere_result.inlier_cloud")
