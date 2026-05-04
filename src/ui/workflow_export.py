@@ -132,6 +132,7 @@ def _required_source_imports(step: dict[str, Any]) -> set[str]:
         "run_circle3d_indirect_adjustment",
         "run_circle3d_least_squares",
         "run_circle3d_nonlinear_least_squares",
+        "run_circle3d_ransac",
         "run_line_segmentation",
         "run_line_least_squares_svd",
         "run_line_least_squares_z_parameter",
@@ -372,6 +373,16 @@ def _emit_source_step(step: dict[str, Any]) -> list[str]:
             "current, "
             f"distance_threshold={_literal(params.get('distance_threshold'))}, "
             f"min_inliers={_literal(params.get('min_inliers'))})"
+        )
+        lines.append("    current = _circle3d_result.inlier_cloud")
+    elif op == "run_circle3d_ransac":
+        lines.append(
+            "    _circle3d_result = run_circle3d_ransac("
+            "current, "
+            f"distance_threshold={_literal(params.get('distance_threshold'))}, "
+            f"num_iterations={_literal(params.get('num_iterations'))}, "
+            f"min_inliers={_literal(params.get('min_inliers'))}, "
+            f"random_seed={_literal(params.get('random_seed', 42))})"
         )
         lines.append("    current = _circle3d_result.inlier_cloud")
     elif op == "run_circle3d_indirect_adjustment":

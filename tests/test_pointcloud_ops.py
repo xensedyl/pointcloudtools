@@ -30,6 +30,7 @@ from utils.fitting_ops import (
     run_circle3d_indirect_adjustment,
     run_circle3d_least_squares,
     run_circle3d_nonlinear_least_squares,
+    run_circle3d_ransac,
     run_line_least_squares_svd,
     run_line_least_squares_z_parameter,
     run_line_segmentation,
@@ -317,6 +318,34 @@ def test_build_workflow_script_supports_circle3d_fit() -> None:
     assert "run_circle3d_nonlinear_least_squares(" in script
     assert "current = _circle3d_result.inlier_cloud" in script
     assert "    run_sphere_least_squares," not in script
+    assert "pcutils." not in script
+
+
+def test_build_workflow_script_supports_circle3d_ransac() -> None:
+    script = build_workflow_script(
+        [
+            {
+                "category": "source",
+                "op": "run_circle3d_ransac",
+                "title": "空间圆 RANSAC 拟合（更新为圆内点）",
+                "params": {
+                    "distance_threshold": 0.02,
+                    "num_iterations": 300,
+                    "min_inliers": 40,
+                    "random_seed": 7,
+                    "select": "inlier",
+                },
+            }
+        ]
+    )
+
+    assert "from utils import (" in script
+    assert "    run_circle3d_ransac," in script
+    assert "run_circle3d_ransac(" in script
+    assert "num_iterations=300" in script
+    assert "random_seed=7" in script
+    assert "current = _circle3d_result.inlier_cloud" in script
+    assert "    run_circle3d_nonlinear_least_squares," not in script
     assert "pcutils." not in script
 
 
@@ -915,6 +944,50 @@ def test_circle3d_nonlinear_least_squares_recovers_center_and_radius() -> None:
     assert np.isclose(result.radius, expected_radius, atol=1e-10)
     assert np.isclose(abs(np.dot(result.normal, expected_normal)), 1.0, atol=1e-10)
     assert result.rmse < 1e-10
+
+
+def test_circle3d_ransac_recovers_circle_with_outliers() -> None:
+    expected_center = np.asarray([0.35, -0.4, 0.2], dtype=float)
+    expected_radius = 1.1
+    expected_normal = np.asarray([0.4, -0.2, 1.0], dtype=float)
+    expected_normal = expected_normal / np.linalg.norm(expected_normal)
+    basis_u = np.asarray([1.0, 0.0, 0.0], dtype=float)
+    basis_u = basis_u - np.dot(basis_u, expected_normal) * expected_normal
+    basis_u = basis_u / np.linalg.norm(basis_u)
+    basis_v = np.cross(expected_normal, basis_u)
+    basis_v = basis_v / np.linalg.norm(basis_v)
+    circle_points = _build_space_circle_points(
+        expected_center,
+        expected_radius,
+        basis_u,
+        basis_v,
+        count=160,
+    )
+    outliers = np.asarray(
+        [
+            [3.0, 3.0, 3.0],
+            [-2.5, 2.0, 1.5],
+            [2.2, -2.0, -1.5],
+            [-2.0, -2.5, 2.0],
+        ],
+        dtype=float,
+    )
+    cloud = _build_point_cloud(np.vstack([circle_points, outliers]))
+
+    result = run_circle3d_ransac(
+        cloud,
+        distance_threshold=1e-6,
+        num_iterations=500,
+        min_inliers=140,
+        random_seed=3,
+    )
+
+    assert len(result.inlier_cloud.points) == 160
+    assert len(result.outlier_cloud.points) == 4
+    assert result.inlier_indices.shape[0] == 160
+    assert np.allclose(result.center, expected_center, atol=1e-8)
+    assert np.isclose(result.radius, expected_radius, atol=1e-8)
+    assert np.isclose(abs(np.dot(result.normal, expected_normal)), 1.0, atol=1e-8)
 
 
 def test_region_growing_segmentation_returns_multiple_regions() -> None:

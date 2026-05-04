@@ -16,6 +16,7 @@ from utils import (
     run_circle3d_indirect_adjustment,
     run_circle3d_least_squares,
     run_circle3d_nonlinear_least_squares,
+    run_circle3d_ransac,
     run_line_segmentation,
     run_line_least_squares_svd,
     run_line_least_squares_z_parameter,
@@ -697,6 +698,7 @@ def _render_circle3d_fit_module() -> None:
     )
 
     circle_method_labels = {
+        "ransac": "RANSAC 空间圆",
         "least_squares": "方法一：代数最小二乘空间圆",
         "indirect_adjustment": "方法二：间接平差空间圆",
         "nonlinear_least_squares": "方法三：非线性最小二乘空间圆",
@@ -710,7 +712,8 @@ def _render_circle3d_fit_module() -> None:
     st.caption(
         "方法一：在局部二维坐标中构建线性方程直接求圆心和半径；"
         "方法二：在局部二维坐标中使用间接平差形式构建法方程；"
-        "方法三：使用非线性最小二乘优化圆心和半径，适合需要进一步精化的场景。"
+        "方法三：使用非线性最小二乘优化圆心和半径；"
+        "RANSAC 会随机采样三点生成候选圆，更适合有离群点的场景。"
     )
 
     distance_threshold = st.number_input(
@@ -734,9 +737,38 @@ def _render_circle3d_fit_module() -> None:
     )
     st.caption("最小圆内点数：筛选出的圆内点少于该数量时，认为当前点云中没有稳定的空间圆结构。")
 
+    if method == "ransac":
+        num_iterations = st.number_input(
+            "空间圆 RANSAC 迭代次数",
+            min_value=1,
+            max_value=200000000,
+            value=100,
+            step=10,
+            key="circle3d_num_iterations",
+        )
+        st.caption("RANSAC 迭代次数：每次随机采样 3 个点生成候选空间圆，次数越大越稳定，但计算越慢。")
+        random_seed = st.number_input(
+            "空间圆随机种子",
+            min_value=0,
+            max_value=2147483647,
+            value=42,
+            key="circle3d_random_seed",
+        )
+    else:
+        num_iterations = 0
+        random_seed = 42
+
     if st.button("计算空间圆拟合", use_container_width=True, key="btn_run_circle3d_fit"):
         try:
-            if method == "least_squares":
+            if method == "ransac":
+                result = run_circle3d_ransac(
+                    source_current,
+                    distance_threshold=float(distance_threshold),
+                    num_iterations=int(num_iterations),
+                    min_inliers=int(min_inliers),
+                    random_seed=int(random_seed),
+                )
+            elif method == "least_squares":
                 result = run_circle3d_least_squares(
                     source_current,
                     distance_threshold=float(distance_threshold),
@@ -803,19 +835,25 @@ def _render_circle3d_fit_module() -> None:
             _apply_cloud_to_current(
                 cloud=inlier_cloud,
                 op=(
-                    "run_circle3d_least_squares"
-                    if method == "least_squares"
+                    "run_circle3d_ransac"
+                    if method == "ransac"
                     else (
-                        "run_circle3d_indirect_adjustment"
-                        if method == "indirect_adjustment"
-                        else "run_circle3d_nonlinear_least_squares"
+                        "run_circle3d_least_squares"
+                        if method == "least_squares"
+                        else (
+                            "run_circle3d_indirect_adjustment"
+                            if method == "indirect_adjustment"
+                            else "run_circle3d_nonlinear_least_squares"
+                        )
                     )
                 ),
                 title="空间圆拟合（更新为圆内点）",
                 params={
                     "method": str(method),
                     "distance_threshold": float(distance_threshold),
+                    "num_iterations": int(num_iterations),
                     "min_inliers": int(min_inliers),
+                    "random_seed": int(random_seed),
                     "select": "inlier",
                 },
                 success_message="已将圆内点应用到当前点云。",

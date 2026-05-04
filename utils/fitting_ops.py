@@ -661,6 +661,82 @@ def _build_circle3d_result(
     )
 
 
+def _circle_basis_from_normal(normal: np.ndarray) -> tuple[np.ndarray, np.ndarray] | None:
+    normal = np.asarray(normal, dtype=np.float64)
+    normal_norm = float(np.linalg.norm(normal))
+    if normal_norm <= 1e-12:
+        return None
+    normal = normal / normal_norm
+
+    reference = np.asarray([1.0, 0.0, 0.0], dtype=np.float64)
+    if abs(float(np.dot(reference, normal))) > 0.9:
+        reference = np.asarray([0.0, 1.0, 0.0], dtype=np.float64)
+    basis_u = reference - float(np.dot(reference, normal)) * normal
+    basis_u_norm = float(np.linalg.norm(basis_u))
+    if basis_u_norm <= 1e-12:
+        return None
+    basis_u = basis_u / basis_u_norm
+    basis_v = np.cross(normal, basis_u)
+    basis_v_norm = float(np.linalg.norm(basis_v))
+    if basis_v_norm <= 1e-12:
+        return None
+    basis_v = basis_v / basis_v_norm
+    return basis_u, basis_v
+
+
+def _build_circle3d_result_from_model(
+    point_cloud: o3d.geometry.PointCloud,
+    center: np.ndarray,
+    normal: np.ndarray,
+    radius: float,
+    distance_threshold: float,
+    min_inliers: int,
+) -> Circle3DFitResult:
+    center = np.asarray(center, dtype=np.float64)
+    normal = np.asarray(normal, dtype=np.float64)
+    basis = _circle_basis_from_normal(normal)
+    if basis is None:
+        raise ValueError("Invalid circle normal.")
+    basis_u, basis_v = basis
+    radius = float(radius)
+    normal_norm = float(np.linalg.norm(normal))
+    if center.shape != (3,) or not np.all(np.isfinite(center)):
+        raise ValueError("Invalid circle center.")
+    if radius <= 0 or not np.isfinite(radius):
+        raise ValueError("Invalid circle radius.")
+    if normal_norm <= 1e-12:
+        raise ValueError("Invalid circle normal.")
+    normal = normal / normal_norm
+
+    points = np.asarray(point_cloud.points, dtype=np.float64)
+    offsets = points - center
+    radial_distance = np.linalg.norm(np.column_stack([offsets @ basis_u, offsets @ basis_v]), axis=1)
+    plane_distance = np.abs(offsets @ normal)
+    residuals = np.sqrt((radial_distance - radius) ** 2 + plane_distance**2)
+    inlier_indices = np.flatnonzero(residuals <= distance_threshold).astype(np.int32)
+    if inlier_indices.size < min_inliers:
+        raise ValueError("Detected circle has too few inliers. Lower min_inliers or tune threshold.")
+
+    inlier_cloud = point_cloud.select_by_index(inlier_indices.tolist())
+    outlier_cloud = point_cloud.select_by_index(inlier_indices.tolist(), invert=True)
+    inlier_ratio = float(inlier_indices.size / max(1, points.shape[0]))
+    rmse = float(np.sqrt(np.mean(residuals**2)))
+
+    return Circle3DFitResult(
+        center=center,
+        radius=radius,
+        normal=normal,
+        basis_u=basis_u,
+        basis_v=basis_v,
+        inlier_indices=inlier_indices,
+        inlier_ratio=inlier_ratio,
+        inlier_cloud=inlier_cloud,
+        outlier_cloud=outlier_cloud,
+        rmse=rmse,
+        residuals=np.asarray(residuals, dtype=np.float64),
+    )
+
+
 def _prepare_circle3d_inputs(
     point_cloud: o3d.geometry.PointCloud,
     distance_threshold: float,
@@ -710,6 +786,188 @@ def run_circle3d_least_squares(
         normal=normal,
         center_2d=center_2d,
         radius=radius,
+        distance_threshold=distance_threshold,
+        min_inliers=min_inliers,
+    )
+
+
+def _fit_circle3d_from_three_points(points: np.ndarray) -> tuple[np.ndarray, np.ndarray, float] | None:
+    if points.shape != (3, 3):
+        return None
+    p1, p2, p3 = points
+    vec_a = p2 - p1
+    vec_b = p3 - p1
+    normal = np.cross(vec_a, vec_b)
+    normal_norm = float(np.linalg.norm(normal))
+    if normal_norm <= 1e-12:
+        return None
+    normal = normal / normal_norm
+
+    u_axis = vec_a
+    u_norm = float(np.linalg.norm(u_axis))
+    if u_norm <= 1e-12:
+        return None
+    u_axis = u_axis / u_norm
+    v_axis = np.cross(normal, u_axis)
+    v_norm = float(np.linalg.norm(v_axis))
+    if v_norm <= 1e-12:
+        return None
+    v_axis = v_axis / v_norm
+
+    local = np.column_stack([(points - p1) @ u_axis, (points - p1) @ v_axis])
+    candidate = _fit_circle2d_algebraic(local, method="algebraic")
+    if candidate is None:
+        return None
+    center_2d, radius = candidate
+    center = p1 + center_2d[0] * u_axis + center_2d[1] * v_axis
+    return center, normal, radius
+
+
+def _fit_circle3d_pyransac(
+    points: np.ndarray,
+    distance_threshold: float,
+    num_iterations: int,
+    random_seed: int,
+) -> tuple[np.ndarray, np.ndarray, float, np.ndarray] | None:
+    if pyrsc is None or not hasattr(pyrsc, "Circle"):
+        return None
+    try:
+        import random
+
+        random_state = random.getstate()
+        numpy_random_state = np.random.get_state()
+        random.seed(int(random_seed))
+        np.random.seed(int(random_seed))
+        with warnings.catch_warnings():
+            warnings.filterwarnings(
+                "ignore",
+                message="invalid value encountered in divide",
+                category=RuntimeWarning,
+            )
+            circle = pyrsc.Circle()
+            center, normal, radius, inliers = circle.fit(
+                points,
+                thresh=distance_threshold,
+                maxIteration=num_iterations,
+            )
+    except Exception:
+        return None
+    finally:
+        if "random_state" in locals():
+            random.setstate(random_state)
+        if "numpy_random_state" in locals():
+            np.random.set_state(numpy_random_state)
+
+    center_array = np.asarray(center, dtype=np.float64)
+    normal_array = np.asarray(normal, dtype=np.float64)
+    radius_float = float(radius)
+    inlier_array = np.asarray(inliers, dtype=np.int32)
+    if center_array.shape != (3,) or normal_array.shape != (3,):
+        return None
+    if not np.all(np.isfinite(center_array)) or not np.all(np.isfinite(normal_array)):
+        return None
+    if radius_float <= 0 or not np.isfinite(radius_float):
+        return None
+    return center_array, normal_array, radius_float, inlier_array
+
+
+def _refine_circle3d_from_inliers(points: np.ndarray) -> tuple[np.ndarray, np.ndarray, float] | None:
+    plane = _fit_circle_plane(points)
+    if plane is None:
+        return None
+    plane_origin, basis_u, basis_v, normal = plane
+    xy = _project_to_circle_plane(points, plane_origin, basis_u, basis_v)
+    candidate = _fit_circle2d_algebraic(xy, method="algebraic")
+    if candidate is None:
+        return None
+    center_2d, radius = candidate
+    center = np.asarray(plane_origin + center_2d[0] * basis_u + center_2d[1] * basis_v, dtype=np.float64)
+    return center, normal, radius
+
+
+def run_circle3d_ransac(
+    point_cloud: o3d.geometry.PointCloud,
+    distance_threshold: float,
+    num_iterations: int,
+    min_inliers: int = 3,
+    random_seed: int = 42,
+) -> Circle3DFitResult:
+    """Fit a 3D circle using RANSAC, preferring pyransac3d when available."""
+    if point_cloud.is_empty():
+        raise ValueError("Point cloud is empty.")
+    if distance_threshold <= 0:
+        raise ValueError("distance_threshold must be > 0")
+    if num_iterations < 1:
+        raise ValueError("num_iterations must be >= 1")
+    if min_inliers < 3:
+        raise ValueError("min_inliers must be >= 3")
+
+    points = np.asarray(point_cloud.points, dtype=np.float64)
+    num_points = points.shape[0]
+    if num_points < 3:
+        raise ValueError("At least 3 points are required for RANSAC circle fitting.")
+
+    pyransac_result = _fit_circle3d_pyransac(
+        points,
+        distance_threshold=distance_threshold,
+        num_iterations=num_iterations,
+        random_seed=random_seed,
+    )
+    if pyransac_result is not None and pyransac_result[3].size >= min_inliers:
+        center, normal, radius, pyransac_inliers = pyransac_result
+        refined = _refine_circle3d_from_inliers(points[pyransac_inliers])
+        if refined is not None:
+            center, normal, radius = refined
+        return _build_circle3d_result_from_model(
+            point_cloud=point_cloud,
+            center=center,
+            normal=normal,
+            radius=radius,
+            distance_threshold=distance_threshold,
+            min_inliers=min_inliers,
+        )
+
+    rng = np.random.default_rng(random_seed)
+    best_center: np.ndarray | None = None
+    best_normal: np.ndarray | None = None
+    best_radius = 0.0
+    best_inlier_count = 0
+    best_inliers = np.array([], dtype=np.int32)
+
+    for _ in range(num_iterations):
+        sample_indices = rng.choice(num_points, size=3, replace=False)
+        candidate = _fit_circle3d_from_three_points(points[sample_indices])
+        if candidate is None:
+            continue
+        center, normal, radius = candidate
+        basis = _circle_basis_from_normal(normal)
+        if basis is None:
+            continue
+        basis_u, basis_v = basis
+        offsets = points - center
+        radial_distance = np.linalg.norm(np.column_stack([offsets @ basis_u, offsets @ basis_v]), axis=1)
+        plane_distance = np.abs(offsets @ normal)
+        residuals = np.sqrt((radial_distance - radius) ** 2 + plane_distance**2)
+        inlier_count = int(np.count_nonzero(residuals <= distance_threshold))
+        if inlier_count > best_inlier_count:
+            best_center = center
+            best_normal = normal
+            best_radius = radius
+            best_inlier_count = inlier_count
+            best_inliers = np.flatnonzero(residuals <= distance_threshold).astype(np.int32)
+
+    if best_center is None or best_normal is None or best_inlier_count < min_inliers:
+        raise ValueError("No circle detected. Try increasing distance_threshold or iterations.")
+
+    refined = _refine_circle3d_from_inliers(points[best_inliers])
+    if refined is not None:
+        best_center, best_normal, best_radius = refined
+
+    return _build_circle3d_result_from_model(
+        point_cloud=point_cloud,
+        center=best_center,
+        normal=best_normal,
+        radius=best_radius,
         distance_threshold=distance_threshold,
         min_inliers=min_inliers,
     )
