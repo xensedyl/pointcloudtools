@@ -45,6 +45,12 @@ def init_state() -> None:
         "downsample_preview_op": None,
         "downsample_preview_title": None,
         "downsample_preview_params": None,
+        "current_export_bytes": None,
+        "current_export_format": None,
+        "current_export_cloud_id": None,
+        "registered_export_bytes": None,
+        "registered_export_format": None,
+        "registered_export_cloud_id": None,
         "plane_inlier_cloud": None,
         "plane_outlier_cloud": None,
         "plane_model": None,
@@ -214,6 +220,12 @@ def clear_analysis_state() -> None:
     st.session_state.downsample_preview_op = None
     st.session_state.downsample_preview_title = None
     st.session_state.downsample_preview_params = None
+    st.session_state.current_export_bytes = None
+    st.session_state.current_export_format = None
+    st.session_state.current_export_cloud_id = None
+    st.session_state.registered_export_bytes = None
+    st.session_state.registered_export_format = None
+    st.session_state.registered_export_cloud_id = None
     st.session_state.plane_inlier_cloud = None
     st.session_state.plane_outlier_cloud = None
     st.session_state.plane_model = None

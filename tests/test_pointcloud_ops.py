@@ -26,6 +26,7 @@ from utils.feature_ops import (
 from utils.io_utils import load_point_cloud_from_upload, point_cloud_to_bytes
 from utils.io_utils import point_clouds_to_zip_bytes
 from src.ui.workflow_export import build_workflow_script
+from src.ui.tabs_export import _sanitize_export_filename, _sanitize_export_stem
 from utils.fitting_ops import (
     run_circle3d_indirect_adjustment,
     run_circle3d_least_squares,
@@ -203,6 +204,13 @@ def test_load_point_cloud_from_upload_supports_pcd() -> None:
     cloud = load_point_cloud_from_upload(_sample_ascii_pcd_bytes(), "test.pcd")
 
     assert len(cloud.points) == 3
+
+
+def test_export_filename_sanitizer_handles_user_input() -> None:
+    assert _sanitize_export_stem("my cloud.ply", fallback="fallback") == "my_cloud"
+    assert _sanitize_export_filename("bad/name?.pcd", fallback_stem="fallback", extension="ply") == "name.ply"
+    assert _sanitize_export_filename("  ", fallback_stem="fallback", extension=".py") == "fallback.py"
+    assert _sanitize_export_filename("飞机 点云", fallback_stem="fallback", extension="pcd") == "飞机_点云.pcd"
 
 
 def test_point_cloud_to_bytes_supports_pcd_export() -> None:
