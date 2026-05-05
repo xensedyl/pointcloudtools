@@ -48,6 +48,7 @@ from .registration_ops import (
     run_gicp_registration,
     run_global_registration,
     run_icp_registration,
+    run_l1_point_to_plane_icp_registration,
     run_pca_coarse_registration,
     run_robust_icp_registration,
 )
@@ -180,6 +181,7 @@ __all__ = [
     "run_normal_estimation",
     "run_global_registration",
     "run_icp_registration",
+    "run_l1_point_to_plane_icp_registration",
     "run_pca_coarse_registration",
     "run_robust_icp_registration",
     "run_line_least_squares_svd",
