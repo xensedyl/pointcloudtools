@@ -1,8 +1,10 @@
 """Utility modules for point cloud processing."""
 
 from .basic_ops import (
+    PointCloudBoundsResult,
     PointCloudCentroidResult,
     PointCloudDemeanResult,
+    run_point_cloud_bounds,
     run_point_cloud_centroid,
     run_point_cloud_demean,
 )
@@ -119,6 +121,7 @@ from .viz_utils import (
 __all__ = [
     "PointCloudCentroidResult",
     "PointCloudDemeanResult",
+    "PointCloudBoundsResult",
     "CoarseRegistrationResult",
     "BoundingBoxResult",
     "Circle3DFitResult",
@@ -174,6 +177,7 @@ __all__ = [
     "point_clouds_to_zip_bytes",
     "run_dbscan_clustering",
     "run_bounding_boxes",
+    "run_point_cloud_bounds",
     "run_point_cloud_demean",
     "run_point_cloud_centroid",
     "run_circle3d_indirect_adjustment",

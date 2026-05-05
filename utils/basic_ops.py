@@ -27,6 +27,14 @@ class PointCloudDemeanResult:
     point_count: int
 
 
+@dataclass(slots=True)
+class PointCloudBoundsResult:
+    min_bound: np.ndarray
+    max_bound: np.ndarray
+    extent: np.ndarray
+    point_count: int
+
+
 def _validate_points(point_cloud: o3d.geometry.PointCloud) -> np.ndarray:
     if point_cloud.is_empty():
         raise ValueError("Point cloud is empty.")
@@ -85,5 +93,22 @@ def run_point_cloud_demean(
         demeaned_cloud=demeaned_cloud,
         center=center,
         method=method,
+        point_count=int(points.shape[0]),
+    )
+
+
+def run_point_cloud_bounds(point_cloud: o3d.geometry.PointCloud) -> PointCloudBoundsResult:
+    points = _validate_points(point_cloud)
+    min_bound = np.asarray(point_cloud.get_min_bound(), dtype=np.float64)
+    max_bound = np.asarray(point_cloud.get_max_bound(), dtype=np.float64)
+    extent = (max_bound - min_bound).astype(np.float64)
+
+    if min_bound.shape != (3,) or max_bound.shape != (3,) or not np.all(np.isfinite(extent)):
+        raise ValueError("Computed bounds are invalid.")
+
+    return PointCloudBoundsResult(
+        min_bound=min_bound,
+        max_bound=max_bound,
+        extent=extent,
         point_count=int(points.shape[0]),
     )

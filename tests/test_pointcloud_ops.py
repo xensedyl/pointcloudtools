@@ -6,7 +6,11 @@ from zipfile import ZipFile
 import numpy as np
 import open3d as o3d
 
-from utils.basic_ops import run_point_cloud_centroid, run_point_cloud_demean
+from utils.basic_ops import (
+    run_point_cloud_bounds,
+    run_point_cloud_centroid,
+    run_point_cloud_demean,
+)
 from utils.filter_ops import (
     apply_curvature_aware_downsample,
     apply_farthest_point_downsample,
@@ -637,6 +641,25 @@ def test_build_workflow_script_supports_point_cloud_demean() -> None:
     assert "pcutils." not in script
 
 
+def test_build_workflow_script_supports_point_cloud_bounds() -> None:
+    script = build_workflow_script(
+        [
+            {
+                "category": "source",
+                "op": "run_point_cloud_bounds",
+                "title": "计算点云坐标最值",
+                "params": {},
+            }
+        ]
+    )
+
+    assert "from utils import (" in script
+    assert "    run_point_cloud_bounds," in script
+    assert "run_point_cloud_bounds(current)" in script
+    assert "current = _bounds_result" not in script
+    assert "pcutils." not in script
+
+
 def test_build_workflow_script_supports_pyransac3d_plane_fit() -> None:
     script = build_workflow_script(
         [
@@ -1135,6 +1158,26 @@ def test_run_point_cloud_demean_supports_two_methods() -> None:
     assert result_open3d.method == "open3d"
     assert result_numpy.method == "numpy_mean"
     assert result_open3d.point_count == 4
+
+
+def test_run_point_cloud_bounds_returns_min_max_and_extent() -> None:
+    cloud = _build_point_cloud(
+        np.array(
+            [
+                [0.0, 1.0, -2.0],
+                [2.0, 4.0, 3.0],
+                [-1.0, 2.5, 1.0],
+            ],
+            dtype=float,
+        )
+    )
+
+    result = run_point_cloud_bounds(cloud)
+
+    assert np.allclose(result.min_bound, [-1.0, 1.0, -2.0])
+    assert np.allclose(result.max_bound, [2.0, 4.0, 3.0])
+    assert np.allclose(result.extent, [3.0, 3.0, 5.0])
+    assert result.point_count == 3
 
 
 def test_normal_estimation_aligns_with_reference_direction() -> None:

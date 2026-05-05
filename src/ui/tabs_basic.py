@@ -7,7 +7,9 @@ import streamlit as st
 
 from utils import (
     build_point_cloud_centroid_figure,
+    build_point_cloud_figure,
     clone_point_cloud,
+    run_point_cloud_bounds,
     run_point_cloud_centroid,
     run_point_cloud_demean,
 )
@@ -159,6 +161,81 @@ def _render_demean_module(source_current: o3d.geometry.PointCloud) -> None:
         st.rerun()
 
 
+def _render_bounds_module(source_current: o3d.geometry.PointCloud) -> None:
+    st.markdown("### 点云坐标最值")
+    st.caption("计算当前点云在 X、Y、Z 三个坐标轴上的最小值和最大值，不修改当前点云。")
+    st.info(
+        "算法流程：直接读取点云在三个坐标轴上的最小边界和最大边界。\n\n"
+        "理解方式：最小值和最大值反映了点云在空间中的坐标范围，常用于快速了解数据大小、"
+        "检查坐标是否异常，以及为裁剪、包围盒、归一化等操作提供参考。"
+    )
+
+    if st.button("计算点云坐标最值", use_container_width=True):
+        try:
+            result = run_point_cloud_bounds(source_current)
+        except ValueError as exc:
+            st.error(f"点云坐标最值计算失败: {exc}")
+        else:
+            st.session_state.point_cloud_bounds_min = result.min_bound
+            st.session_state.point_cloud_bounds_max = result.max_bound
+            st.session_state.point_cloud_bounds_extent = result.extent
+            st.session_state.point_cloud_bounds_point_count = result.point_count
+            st.success(
+                "点云坐标最值计算完成: "
+                f"min=({result.min_bound[0]:.9f}, {result.min_bound[1]:.9f}, {result.min_bound[2]:.9f}) "
+                f"| max=({result.max_bound[0]:.9f}, {result.max_bound[1]:.9f}, {result.max_bound[2]:.9f})"
+            )
+
+    min_bound = st.session_state.point_cloud_bounds_min
+    max_bound = st.session_state.point_cloud_bounds_max
+    extent = st.session_state.point_cloud_bounds_extent
+    point_count_used = st.session_state.point_cloud_bounds_point_count
+
+    if min_bound is None or max_bound is None or extent is None or point_count_used is None:
+        return
+
+    st.plotly_chart(
+        build_point_cloud_figure(
+            source_current,
+            "点云坐标最值可视化",
+        ),
+        use_container_width=True,
+    )
+
+    min_bound = np.asarray(min_bound, dtype=np.float64)
+    max_bound = np.asarray(max_bound, dtype=np.float64)
+    extent = np.asarray(extent, dtype=np.float64)
+
+    st.markdown("#### 最小坐标")
+    c1, c2, c3 = st.columns(3)
+    c1.metric("最小 X", f"{min_bound[0]:.9f}")
+    c2.metric("最小 Y", f"{min_bound[1]:.9f}")
+    c3.metric("最小 Z", f"{min_bound[2]:.9f}")
+
+    st.markdown("#### 最大坐标")
+    c4, c5, c6 = st.columns(3)
+    c4.metric("最大 X", f"{max_bound[0]:.9f}")
+    c5.metric("最大 Y", f"{max_bound[1]:.9f}")
+    c6.metric("最大 Z", f"{max_bound[2]:.9f}")
+
+    st.markdown("#### 坐标范围")
+    c7, c8, c9, c10 = st.columns(4)
+    c7.metric("范围 X", f"{extent[0]:.9f}")
+    c8.metric("范围 Y", f"{extent[1]:.9f}")
+    c9.metric("范围 Z", f"{extent[2]:.9f}")
+    c10.metric("点数", f"{int(point_count_used):,}")
+
+    st.caption("这个基础操作不会修改当前点云；点击“应用”后，会把当前操作加入导出流程脚本。")
+    if st.button("应用当前坐标最值操作到导出流程", use_container_width=True):
+        record_workflow_step(
+            category="source",
+            op="run_point_cloud_bounds",
+            title="计算点云坐标最值",
+            params={},
+        )
+        st.success("已将当前基础操作加入导出流程。")
+
+
 def render_basic_tab() -> None:
     st.subheader("基础操作")
 
@@ -167,8 +244,10 @@ def render_basic_tab() -> None:
         st.info("请先加载源点云。")
         return
 
-    centroid_tab, demean_tab = st.tabs(["点云质心", "点云去质心"])
+    centroid_tab, demean_tab, bounds_tab = st.tabs(["点云质心", "点云去质心", "点云坐标最值"])
     with centroid_tab:
         _render_centroid_module(source_current)
     with demean_tab:
         _render_demean_module(source_current)
+    with bounds_tab:
+        _render_bounds_module(source_current)
