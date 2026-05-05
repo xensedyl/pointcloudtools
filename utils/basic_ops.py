@@ -7,6 +7,8 @@ from typing import Literal
 import numpy as np
 import open3d as o3d
 
+from .io_utils import clone_point_cloud
+
 CentroidMethod = Literal["open3d", "numpy_mean"]
 
 
@@ -17,18 +19,30 @@ class PointCloudCentroidResult:
     point_count: int
 
 
-def run_point_cloud_centroid(
-    point_cloud: o3d.geometry.PointCloud,
-    *,
-    method: CentroidMethod = "open3d",
-) -> PointCloudCentroidResult:
+@dataclass(slots=True)
+class PointCloudDemeanResult:
+    demeaned_cloud: o3d.geometry.PointCloud
+    center: np.ndarray
+    method: CentroidMethod
+    point_count: int
+
+
+def _validate_points(point_cloud: o3d.geometry.PointCloud) -> np.ndarray:
     if point_cloud.is_empty():
         raise ValueError("Point cloud is empty.")
 
     points = np.asarray(point_cloud.points, dtype=np.float64)
     if points.ndim != 2 or points.shape[0] == 0 or points.shape[1] != 3:
         raise ValueError("Point cloud has no valid 3D points.")
+    return points
 
+
+def _compute_center(
+    point_cloud: o3d.geometry.PointCloud,
+    points: np.ndarray,
+    *,
+    method: CentroidMethod,
+) -> np.ndarray:
     if method == "open3d":
         center = np.asarray(point_cloud.get_center(), dtype=np.float64)
     elif method == "numpy_mean":
@@ -38,8 +52,37 @@ def run_point_cloud_centroid(
 
     if center.shape != (3,) or not np.all(np.isfinite(center)):
         raise ValueError("Computed centroid is invalid.")
+    return center
+
+
+def run_point_cloud_centroid(
+    point_cloud: o3d.geometry.PointCloud,
+    *,
+    method: CentroidMethod = "open3d",
+) -> PointCloudCentroidResult:
+    points = _validate_points(point_cloud)
+    center = _compute_center(point_cloud, points, method=method)
 
     return PointCloudCentroidResult(
+        center=center,
+        method=method,
+        point_count=int(points.shape[0]),
+    )
+
+
+def run_point_cloud_demean(
+    point_cloud: o3d.geometry.PointCloud,
+    *,
+    method: CentroidMethod = "open3d",
+) -> PointCloudDemeanResult:
+    points = _validate_points(point_cloud)
+    center = _compute_center(point_cloud, points, method=method)
+
+    demeaned_cloud = clone_point_cloud(point_cloud)
+    demeaned_cloud.points = o3d.utility.Vector3dVector((points - center).astype(np.float64))
+
+    return PointCloudDemeanResult(
+        demeaned_cloud=demeaned_cloud,
         center=center,
         method=method,
         point_count=int(points.shape[0]),

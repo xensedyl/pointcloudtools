@@ -31,6 +31,10 @@ def init_state() -> None:
         "point_cloud_centroid": None,
         "point_cloud_centroid_method": None,
         "point_cloud_centroid_point_count": None,
+        "point_cloud_demean_preview": None,
+        "point_cloud_demean_center": None,
+        "point_cloud_demean_method": None,
+        "point_cloud_demean_point_count": None,
         "source_clustered": None,
         "source_cluster_labels": None,
         "cluster_last_method": None,
@@ -224,6 +228,10 @@ def clear_analysis_state() -> None:
     st.session_state.point_cloud_centroid = None
     st.session_state.point_cloud_centroid_method = None
     st.session_state.point_cloud_centroid_point_count = None
+    st.session_state.point_cloud_demean_preview = None
+    st.session_state.point_cloud_demean_center = None
+    st.session_state.point_cloud_demean_method = None
+    st.session_state.point_cloud_demean_point_count = None
     st.session_state.source_cluster_labels = None
     st.session_state.cluster_last_method = None
     st.session_state.cluster_last_params = None

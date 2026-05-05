@@ -6,7 +6,7 @@ from zipfile import ZipFile
 import numpy as np
 import open3d as o3d
 
-from utils.basic_ops import run_point_cloud_centroid
+from utils.basic_ops import run_point_cloud_centroid, run_point_cloud_demean
 from utils.filter_ops import (
     apply_curvature_aware_downsample,
     apply_farthest_point_downsample,
@@ -615,6 +615,28 @@ def test_build_workflow_script_supports_point_cloud_centroid() -> None:
     assert "pcutils." not in script
 
 
+def test_build_workflow_script_supports_point_cloud_demean() -> None:
+    script = build_workflow_script(
+        [
+            {
+                "category": "source",
+                "op": "run_point_cloud_demean",
+                "title": "点云去质心",
+                "params": {
+                    "method": "open3d",
+                },
+            }
+        ]
+    )
+
+    assert "from utils import (" in script
+    assert "    run_point_cloud_demean," in script
+    assert "run_point_cloud_demean(" in script
+    assert 'method="open3d"' in script
+    assert "current = _demean_result.demeaned_cloud" in script
+    assert "pcutils." not in script
+
+
 def test_build_workflow_script_supports_pyransac3d_plane_fit() -> None:
     script = build_workflow_script(
         [
@@ -1083,6 +1105,33 @@ def test_run_point_cloud_centroid_supports_two_methods() -> None:
     expected = np.array([0.5, 1.0, 1.5], dtype=float)
     assert np.allclose(result_open3d.center, expected)
     assert np.allclose(result_numpy.center, expected)
+    assert result_open3d.method == "open3d"
+    assert result_numpy.method == "numpy_mean"
+    assert result_open3d.point_count == 4
+
+
+def test_run_point_cloud_demean_supports_two_methods() -> None:
+    cloud = _build_point_cloud(
+        np.array(
+            [
+                [0.0, 0.0, 0.0],
+                [2.0, 0.0, 0.0],
+                [0.0, 4.0, 0.0],
+                [0.0, 0.0, 6.0],
+            ],
+            dtype=float,
+        )
+    )
+
+    result_open3d = run_point_cloud_demean(cloud, method="open3d")
+    result_numpy = run_point_cloud_demean(cloud, method="numpy_mean")
+
+    demeaned_open3d = np.asarray(result_open3d.demeaned_cloud.points)
+    demeaned_numpy = np.asarray(result_numpy.demeaned_cloud.points)
+
+    assert np.allclose(np.mean(demeaned_open3d, axis=0), [0.0, 0.0, 0.0], atol=1e-8)
+    assert np.allclose(np.mean(demeaned_numpy, axis=0), [0.0, 0.0, 0.0], atol=1e-8)
+    assert np.allclose(demeaned_open3d, demeaned_numpy)
     assert result_open3d.method == "open3d"
     assert result_numpy.method == "numpy_mean"
     assert result_open3d.point_count == 4

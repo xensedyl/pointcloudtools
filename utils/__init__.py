@@ -2,7 +2,9 @@
 
 from .basic_ops import (
     PointCloudCentroidResult,
+    PointCloudDemeanResult,
     run_point_cloud_centroid,
+    run_point_cloud_demean,
 )
 from .io_utils import (
     SUPPORTED_EXTENSIONS,
@@ -116,6 +118,7 @@ from .viz_utils import (
 
 __all__ = [
     "PointCloudCentroidResult",
+    "PointCloudDemeanResult",
     "CoarseRegistrationResult",
     "BoundingBoxResult",
     "Circle3DFitResult",
@@ -171,6 +174,7 @@ __all__ = [
     "point_clouds_to_zip_bytes",
     "run_dbscan_clustering",
     "run_bounding_boxes",
+    "run_point_cloud_demean",
     "run_point_cloud_centroid",
     "run_circle3d_indirect_adjustment",
     "run_circle3d_least_squares",
