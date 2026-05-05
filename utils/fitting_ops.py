@@ -96,6 +96,19 @@ class MultiPlaneSegmentationResult:
     remaining_point_count: int
 
 
+@dataclass(slots=True)
+class MultiLineSegmentationResult:
+    directions: list[np.ndarray]
+    points_on_lines: list[np.ndarray]
+    line_clouds: list[o3d.geometry.PointCloud]
+    line_indices: list[np.ndarray]
+    merged_line_cloud: o3d.geometry.PointCloud
+    remaining_cloud: o3d.geometry.PointCloud
+    line_sizes: np.ndarray
+    extracted_point_count: int
+    remaining_point_count: int
+
+
 # ---------------------------------------------------------------------------
 # Plane fitting (RANSAC)
 # ---------------------------------------------------------------------------
@@ -533,6 +546,262 @@ def run_line_segmentation(
         point_on_line=np.asarray(best_point, dtype=float),
         distance_threshold=distance_threshold,
         min_inliers=min_inliers,
+    )
+
+
+def _fit_line_pyransac3d(
+    points: np.ndarray,
+    distance_threshold: float,
+    num_iterations: int,
+    random_seed: int,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    if pyrsc is not None and hasattr(pyrsc, "Line"):
+        try:
+            import random
+
+            random_state = random.getstate()
+            random.seed(int(random_seed))
+            with warnings.catch_warnings():
+                warnings.filterwarnings(
+                    "ignore",
+                    message="invalid value encountered in divide",
+                    category=RuntimeWarning,
+                )
+                line = pyrsc.Line()
+                direction, point_on_line, inliers = line.fit(
+                    points,
+                    thresh=distance_threshold,
+                    maxIteration=num_iterations,
+                )
+        except Exception:
+            pass
+        finally:
+            if "random_state" in locals():
+                random.setstate(random_state)
+        if "direction" in locals() and "point_on_line" in locals() and "inliers" in locals():
+            direction_array = np.asarray(direction, dtype=np.float64)
+            point_array = np.asarray(point_on_line, dtype=np.float64)
+            inlier_array = np.asarray(inliers, dtype=np.int32)
+            if (
+                direction_array.shape == (3,)
+                and point_array.shape == (3,)
+                and np.all(np.isfinite(direction_array))
+                and np.all(np.isfinite(point_array))
+            ):
+                norm = float(np.linalg.norm(direction_array))
+                if norm > 1e-12:
+                    return direction_array / norm, point_array, inlier_array
+
+    return _fit_line_numpy_ransac(
+        points,
+        distance_threshold=distance_threshold,
+        num_iterations=num_iterations,
+        random_seed=random_seed,
+    )
+
+
+def _fit_line_numpy_ransac(
+    points: np.ndarray,
+    distance_threshold: float,
+    num_iterations: int,
+    random_seed: int,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    num_points = points.shape[0]
+    rng = np.random.default_rng(random_seed)
+    best_direction: np.ndarray | None = None
+    best_point: np.ndarray | None = None
+    best_inliers = np.array([], dtype=np.int32)
+
+    for _ in range(num_iterations):
+        sample_indices = rng.choice(num_points, size=2, replace=False)
+        candidate = _fit_line_from_two_points(points[sample_indices])
+        if candidate is None:
+            continue
+        direction, point_on_line = candidate
+        distances = _point_to_line_distances(points, point_on_line, direction)
+        inliers = np.flatnonzero(distances <= distance_threshold).astype(np.int32)
+        if inliers.size > best_inliers.size:
+            best_direction = direction
+            best_point = point_on_line
+            best_inliers = inliers
+
+    if best_direction is None or best_point is None:
+        return np.zeros(3, dtype=float), np.zeros(3, dtype=float), np.array([], dtype=np.int32)
+    return best_direction, best_point, best_inliers
+
+
+def _fit_line_svd_consensus(
+    points: np.ndarray,
+    distance_threshold: float,
+    candidate_count: int,
+    candidate_neighbors: int,
+    random_seed: int,
+    refinement_iterations: int = 3,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    num_points = points.shape[0]
+    if num_points < 2:
+        return np.zeros(3, dtype=float), np.zeros(3, dtype=float), np.array([], dtype=np.int32)
+
+    seed_count = min(num_points, max(1, int(candidate_count)))
+    neighbor_count = min(num_points, max(2, int(candidate_neighbors)))
+    rng = np.random.default_rng(random_seed)
+    seed_indices = rng.choice(num_points, size=seed_count, replace=False)
+
+    search_cloud = o3d.geometry.PointCloud()
+    search_cloud.points = o3d.utility.Vector3dVector(points)
+    kdtree = o3d.geometry.KDTreeFlann(search_cloud)
+
+    best_direction: np.ndarray | None = None
+    best_point: np.ndarray | None = None
+    best_inliers = np.array([], dtype=np.int32)
+
+    for seed_index in seed_indices.tolist():
+        _, neighbor_indices, _ = kdtree.search_knn_vector_3d(
+            points[int(seed_index)],
+            neighbor_count,
+        )
+        neighbor_indices_array = np.asarray(neighbor_indices, dtype=np.int32)
+        candidate = _refine_line_from_inliers(points[neighbor_indices_array])
+        if candidate is None:
+            continue
+
+        direction, point_on_line = candidate
+        distances = _point_to_line_distances(points, point_on_line, direction)
+        inliers = np.flatnonzero(distances <= distance_threshold).astype(np.int32)
+
+        for _ in range(refinement_iterations):
+            if inliers.size < 2:
+                break
+            refined_candidate = _refine_line_from_inliers(points[inliers])
+            if refined_candidate is None:
+                break
+            refined_direction, refined_point = refined_candidate
+            refined_distances = _point_to_line_distances(points, refined_point, refined_direction)
+            refined_inliers = np.flatnonzero(refined_distances <= distance_threshold).astype(np.int32)
+            if refined_inliers.size < inliers.size:
+                break
+            direction = refined_direction
+            point_on_line = refined_point
+            inliers = refined_inliers
+
+        if inliers.size > best_inliers.size:
+            best_direction = direction
+            best_point = point_on_line
+            best_inliers = inliers
+
+    if best_direction is None or best_point is None:
+        return np.zeros(3, dtype=float), np.zeros(3, dtype=float), np.array([], dtype=np.int32)
+    return best_direction, best_point, best_inliers
+
+
+def run_multi_line_segmentation(
+    point_cloud: o3d.geometry.PointCloud,
+    distance_threshold: float,
+    num_iterations: int,
+    min_line_points: int,
+    max_lines: int,
+    random_seed: int = 42,
+    method: str = "pyransac3d",
+    svd_candidate_neighbors: int = 10,
+) -> MultiLineSegmentationResult:
+    supported_methods = {"pyransac3d", "numpy", "svd_lsq"}
+
+    if point_cloud.is_empty():
+        raise ValueError("Point cloud is empty.")
+    if distance_threshold <= 0:
+        raise ValueError("distance_threshold must be > 0")
+    if num_iterations < 1:
+        raise ValueError("num_iterations must be >= 1")
+    if min_line_points < 2:
+        raise ValueError("min_line_points must be >= 2")
+    if max_lines < 1:
+        raise ValueError("max_lines must be >= 1")
+    if method not in supported_methods:
+        raise ValueError("method must be one of: pyransac3d, numpy, svd_lsq")
+    if method == "svd_lsq" and svd_candidate_neighbors < 2:
+        raise ValueError("svd_candidate_neighbors must be >= 2")
+
+    remaining_cloud = o3d.geometry.PointCloud(point_cloud)
+    remaining_original_indices = np.arange(len(point_cloud.points), dtype=np.int32)
+    directions: list[np.ndarray] = []
+    points_on_lines: list[np.ndarray] = []
+    line_clouds: list[o3d.geometry.PointCloud] = []
+    line_indices: list[np.ndarray] = []
+    line_sizes: list[int] = []
+    rng = np.random.default_rng(random_seed)
+
+    while len(remaining_cloud.points) >= min_line_points and len(line_clouds) < max_lines:
+        points = np.asarray(remaining_cloud.points, dtype=np.float64)
+        if points.shape[0] < 2:
+            break
+
+        if method == "pyransac3d":
+            direction, point_on_line, inlier_indices = _fit_line_pyransac3d(
+                points,
+                distance_threshold=distance_threshold,
+                num_iterations=num_iterations,
+                random_seed=random_seed + len(line_clouds),
+            )
+        elif method == "numpy":
+            direction, point_on_line, inlier_indices = _fit_line_numpy_ransac(
+                points,
+                distance_threshold=distance_threshold,
+                num_iterations=num_iterations,
+                random_seed=random_seed + len(line_clouds),
+            )
+        else:
+            direction, point_on_line, inlier_indices = _fit_line_svd_consensus(
+                points,
+                distance_threshold=distance_threshold,
+                candidate_count=num_iterations,
+                candidate_neighbors=svd_candidate_neighbors,
+                random_seed=random_seed + len(line_clouds),
+            )
+
+        if inlier_indices.size >= min_line_points:
+            refined_candidate = _refine_line_from_inliers(points[inlier_indices])
+            if refined_candidate is not None:
+                refined_direction, refined_point = refined_candidate
+                distances = _point_to_line_distances(points, refined_point, refined_direction)
+                refined_inliers = np.flatnonzero(distances <= distance_threshold).astype(np.int32)
+                if refined_inliers.size >= inlier_indices.size:
+                    direction = refined_direction
+                    point_on_line = refined_point
+                    inlier_indices = refined_inliers
+
+        if inlier_indices.size < min_line_points:
+            break
+
+        original_inlier_indices = remaining_original_indices[inlier_indices]
+        line_cloud = remaining_cloud.select_by_index(inlier_indices.tolist())
+        color = rng.uniform(0.0, 1.0, size=3)
+        line_cloud.paint_uniform_color(color.tolist())
+
+        directions.append(np.asarray(direction, dtype=float))
+        points_on_lines.append(np.asarray(point_on_line, dtype=float))
+        line_clouds.append(line_cloud)
+        line_indices.append(original_inlier_indices.astype(np.int32, copy=True))
+        line_sizes.append(int(inlier_indices.size))
+        remaining_cloud = remaining_cloud.select_by_index(inlier_indices.tolist(), invert=True)
+        keep_mask = np.ones(remaining_original_indices.shape[0], dtype=bool)
+        keep_mask[inlier_indices] = False
+        remaining_original_indices = remaining_original_indices[keep_mask]
+
+    if not line_clouds:
+        raise ValueError("No lines detected. Try increasing distance_threshold or lowering min_line_points.")
+
+    merged_line_cloud = _merge_point_clouds(line_clouds)
+
+    return MultiLineSegmentationResult(
+        directions=directions,
+        points_on_lines=points_on_lines,
+        line_clouds=line_clouds,
+        line_indices=line_indices,
+        merged_line_cloud=merged_line_cloud,
+        remaining_cloud=remaining_cloud,
+        line_sizes=np.asarray(line_sizes, dtype=np.int32),
+        extracted_point_count=int(sum(line_sizes)),
+        remaining_point_count=int(len(remaining_cloud.points)),
     )
 
 

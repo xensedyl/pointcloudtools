@@ -34,6 +34,7 @@ from utils.fitting_ops import (
     run_line_least_squares_svd,
     run_line_least_squares_z_parameter,
     run_line_segmentation,
+    run_multi_line_segmentation,
     run_multi_plane_segmentation,
     run_plane_segmentation,
     run_quadric_surface_fitting,
@@ -346,6 +347,39 @@ def test_build_workflow_script_supports_circle3d_ransac() -> None:
     assert "random_seed=7" in script
     assert "current = _circle3d_result.inlier_cloud" in script
     assert "    run_circle3d_nonlinear_least_squares," not in script
+    assert "pcutils." not in script
+
+
+def test_build_workflow_script_supports_multi_line_segmentation() -> None:
+    script = build_workflow_script(
+        [
+            {
+                "category": "source",
+                "op": "run_multi_line_segmentation_select_lines",
+                "title": "多直线分割（更新为所选直线）",
+                "params": {
+                    "method": "svd_lsq",
+                    "distance_threshold": 0.02,
+                    "num_iterations": 300,
+                    "min_line_points": 20,
+                    "max_lines": 4,
+                    "random_seed": 9,
+                    "svd_candidate_neighbors": 12,
+                    "selected_lines": [1, 2],
+                },
+            }
+        ]
+    )
+
+    assert "from utils import (" in script
+    assert "    run_multi_line_segmentation," in script
+    assert "run_multi_line_segmentation(" in script
+    assert 'method="svd_lsq"' in script
+    assert "svd_candidate_neighbors=12" in script
+    assert "_selected_lines = np.asarray([1, 2], dtype=np.int32) - 1" in script
+    assert "_valid_line_indices" in script
+    assert "current = current.select_by_index(_selected_indices.tolist())" in script
+    assert "    run_multi_plane_segmentation," not in script
     assert "pcutils." not in script
 
 
@@ -823,6 +857,83 @@ def test_line_segmentation_returns_line_inlier_subset() -> None:
     assert len(result.outlier_cloud.points) == 4
     assert result.inlier_indices.shape[0] == 120
     assert np.isclose(abs(np.dot(result.direction, direction)), 1.0, atol=1e-6)
+
+
+def test_multi_line_segmentation_extracts_multiple_lines() -> None:
+    t = np.linspace(-1.0, 1.0, 80)
+    direction_a = np.asarray([1.0, 0.2, 0.0], dtype=float)
+    direction_a = direction_a / np.linalg.norm(direction_a)
+    direction_b = np.asarray([0.0, 1.0, 0.3], dtype=float)
+    direction_b = direction_b / np.linalg.norm(direction_b)
+    point_a = np.asarray([-0.4, 0.0, 0.2], dtype=float)
+    point_b = np.asarray([0.8, -0.2, 0.5], dtype=float)
+    line_a = point_a + np.outer(t, direction_a)
+    line_b = point_b + np.outer(t, direction_b)
+    noise = np.asarray(
+        [
+            [3.0, 3.0, 3.0],
+            [-2.5, 2.0, 1.5],
+            [2.2, -2.0, -1.5],
+        ],
+        dtype=float,
+    )
+    cloud = _build_point_cloud(np.vstack([line_a, line_b, noise]))
+
+    result = run_multi_line_segmentation(
+        cloud,
+        method="numpy",
+        distance_threshold=1e-6,
+        num_iterations=500,
+        min_line_points=60,
+        max_lines=4,
+        random_seed=0,
+    )
+
+    assert len(result.line_clouds) == 2
+    assert result.line_sizes.shape == (2,)
+    assert np.all(result.line_sizes == 80)
+    assert len(result.merged_line_cloud.points) == 160
+    assert result.remaining_point_count == 3
+    assert len(result.remaining_cloud.points) == 3
+    assert result.extracted_point_count == 160
+
+
+def test_multi_line_segmentation_svd_method_extracts_multiple_lines() -> None:
+    t = np.linspace(-1.0, 1.0, 80)
+    direction_a = np.asarray([1.0, 0.1, 0.0], dtype=float)
+    direction_a = direction_a / np.linalg.norm(direction_a)
+    direction_b = np.asarray([0.0, 1.0, 0.2], dtype=float)
+    direction_b = direction_b / np.linalg.norm(direction_b)
+    point_a = np.asarray([-0.5, -0.4, 0.0], dtype=float)
+    point_b = np.asarray([0.8, 0.3, 0.5], dtype=float)
+    line_a = point_a + np.outer(t, direction_a)
+    line_b = point_b + np.outer(t, direction_b)
+    noise = np.asarray(
+        [
+            [3.0, 3.0, 3.0],
+            [-2.5, 2.0, 1.5],
+            [2.2, -2.0, -1.5],
+        ],
+        dtype=float,
+    )
+    cloud = _build_point_cloud(np.vstack([line_a, line_b, noise]))
+
+    result = run_multi_line_segmentation(
+        cloud,
+        method="svd_lsq",
+        distance_threshold=1e-6,
+        num_iterations=80,
+        min_line_points=60,
+        max_lines=4,
+        random_seed=0,
+        svd_candidate_neighbors=8,
+    )
+
+    assert len(result.line_clouds) == 2
+    assert result.line_sizes.shape == (2,)
+    assert np.all(result.line_sizes == 80)
+    assert len(result.merged_line_cloud.points) == 160
+    assert result.remaining_point_count == 3
 
 
 def test_line_least_squares_svd_returns_line_inlier_subset() -> None:

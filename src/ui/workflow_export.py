@@ -129,6 +129,7 @@ def _required_source_imports(step: dict[str, Any]) -> set[str]:
         "run_plane_least_squares_pca",
         "run_plane_least_squares_svd",
         "run_multi_plane_segmentation",
+        "run_multi_line_segmentation",
         "run_circle3d_indirect_adjustment",
         "run_circle3d_least_squares",
         "run_circle3d_nonlinear_least_squares",
@@ -187,6 +188,8 @@ def _required_source_imports(step: dict[str, Any]) -> set[str]:
         return {"run_fast_euclidean_clustering"}
     if op == "run_multi_plane_segmentation_select_planes":
         return {"run_multi_plane_segmentation"}
+    if op == "run_multi_line_segmentation_select_lines":
+        return {"run_multi_line_segmentation"}
     return set()
 
 
@@ -340,6 +343,26 @@ def _emit_source_step(step: dict[str, Any]) -> list[str]:
             lines.append("    _selected_indices = np.unique(np.concatenate(_plane_idx_list)).astype(np.int32) if _plane_idx_list else np.empty((0,), dtype=np.int32)")
             lines.append("    if _selected_indices.size == 0:")
             lines.append("        raise ValueError('No plane points found.')")
+            lines.append("    current = current.select_by_index(_selected_indices.tolist())")
+    elif op == "run_multi_line_segmentation":
+        lines.append(
+            "    _multi_line_result = run_multi_line_segmentation("
+            "current, "
+            f"method={_literal(params.get('method', 'pyransac3d'))}, "
+            f"distance_threshold={_literal(params.get('distance_threshold'))}, "
+            f"num_iterations={_literal(params.get('num_iterations'))}, "
+            f"min_line_points={_literal(params.get('min_line_points'))}, "
+            f"max_lines={_literal(params.get('max_lines'))}, "
+            f"random_seed={_literal(params.get('random_seed', 42))}, "
+            f"svd_candidate_neighbors={_literal(params.get('svd_candidate_neighbors', 10))})"
+        )
+        if params.get("select") == "remaining":
+            lines.append("    current = _multi_line_result.remaining_cloud")
+        else:
+            lines.append("    _line_idx_list = [np.asarray(idx, dtype=np.int32) for idx in _multi_line_result.line_indices]")
+            lines.append("    _selected_indices = np.unique(np.concatenate(_line_idx_list)).astype(np.int32) if _line_idx_list else np.empty((0,), dtype=np.int32)")
+            lines.append("    if _selected_indices.size == 0:")
+            lines.append("        raise ValueError('No line points found.')")
             lines.append("    current = current.select_by_index(_selected_indices.tolist())")
     elif op == "run_line_segmentation":
         lines.append(
@@ -666,6 +689,31 @@ def _emit_source_step(step: dict[str, Any]) -> list[str]:
         lines.append("    _selected_indices = np.unique(np.concatenate(_selected_idx_arrays)).astype(np.int32) if _selected_idx_arrays else np.empty((0,), dtype=np.int32)")
         lines.append("    if _selected_indices.size == 0:")
         lines.append("        raise ValueError('No selected plane points found.')")
+        lines.append("    current = current.select_by_index(_selected_indices.tolist())")
+    elif op == "run_multi_line_segmentation_select_lines":
+        lines.append(
+            "    _multi_line_result = run_multi_line_segmentation("
+            "current, "
+            f"method={_literal(params.get('method', 'pyransac3d'))}, "
+            f"distance_threshold={_literal(params.get('distance_threshold'))}, "
+            f"num_iterations={_literal(params.get('num_iterations'))}, "
+            f"min_line_points={_literal(params.get('min_line_points'))}, "
+            f"max_lines={_literal(params.get('max_lines'))}, "
+            f"random_seed={_literal(params.get('random_seed', 42))}, "
+            f"svd_candidate_neighbors={_literal(params.get('svd_candidate_neighbors', 10))})"
+        )
+        lines.append(
+            f"    _selected_lines = np.asarray({_literal(params.get('selected_lines', []))}, dtype=np.int32) - 1"
+        )
+        lines.append(
+            "    _valid_line_indices = [int(lid) for lid in _selected_lines.tolist() if 0 <= int(lid) < len(_multi_line_result.line_clouds)]"
+        )
+        lines.append("    if not _valid_line_indices:")
+        lines.append("        raise ValueError('No selected lines found.')")
+        lines.append("    _selected_idx_arrays = [np.asarray(_multi_line_result.line_indices[idx], dtype=np.int32) for idx in _valid_line_indices]")
+        lines.append("    _selected_indices = np.unique(np.concatenate(_selected_idx_arrays)).astype(np.int32) if _selected_idx_arrays else np.empty((0,), dtype=np.int32)")
+        lines.append("    if _selected_indices.size == 0:")
+        lines.append("        raise ValueError('No selected line points found.')")
         lines.append("    current = current.select_by_index(_selected_indices.tolist())")
     return lines
 

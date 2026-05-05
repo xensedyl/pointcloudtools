@@ -20,6 +20,7 @@ from utils import (
     run_line_segmentation,
     run_line_least_squares_svd,
     run_line_least_squares_z_parameter,
+    run_multi_line_segmentation,
     run_multi_plane_segmentation,
     run_plane_least_squares_pca,
     run_plane_least_squares_svd,
@@ -683,6 +684,328 @@ def _render_line_fit_module() -> None:
             )
 
 
+def _render_multi_line_fit_module() -> None:
+    source_current = st.session_state.source_current
+    if source_current is None:
+        st.info("请先加载源点云。")
+        return
+
+    st.info(
+        "算法流程：对当前点云反复执行空间直线拟合。每次找到一条直线后，"
+        "把这条直线的内点从剩余点云中移除，再继续在剩余点云里寻找下一条直线。\n\n"
+        "理解方式：这个功能适合点云中存在多条明显线状结构的场景，例如管线、边缘线、杆状物或线框结构。"
+        "距离阈值越大，越容易把直线附近的散点归入同一条直线；最小直线点数越大，保留下来的直线越偏向长而稳定的结构；"
+        "最大直线数用于限制最多提取多少条直线，避免过度分割。"
+    )
+
+    method_labels = {
+        "pyransac3d": "PyRANSAC3D 风格 RANSAC",
+        "numpy": "NumPy RANSAC",
+        "svd_lsq": "SVD 最小二乘多直线分割",
+    }
+    method = st.selectbox(
+        "多直线分割算法",
+        options=list(method_labels.keys()),
+        format_func=lambda x: method_labels.get(str(x), str(x)),
+        key="multi_line_method",
+    )
+    st.caption(
+        "PyRANSAC3D 风格 RANSAC 会按 `Line.fit(points, thresh, maxIteration)` 的思路计算直线和内点；"
+        "如果环境没有 pyransac3d，会自动回退到 NumPy RANSAC。NumPy RANSAC 使用本项目内置的两点采样实现；"
+        "SVD 最小二乘会用局部邻域拟合候选直线，再按距离阈值统计全局内点，适合噪声较小、线状结构清晰的点云。"
+    )
+
+    distance_threshold = st.number_input(
+        "直线距离阈值",
+        min_value=0.00000001,
+        max_value=1000.0,
+        value=0.01,
+        step=0.0005,
+        format=UI_FLOAT_FORMAT,
+        key="multi_line_distance_threshold",
+    )
+    st.caption("直线距离阈值：点到候选直线的距离小于该值时，会被视为该直线的内点。")
+
+    num_iterations_label = "候选次数" if method == "svd_lsq" else "迭代次数"
+    num_iterations = st.number_input(
+        num_iterations_label,
+        min_value=1,
+        max_value=200000000,
+        value=200 if method == "svd_lsq" else 1000,
+        step=10,
+        key="multi_line_num_iterations",
+    )
+    if method == "svd_lsq":
+        st.caption("候选次数：随机选择多少个种子点生成局部 SVD 候选直线，数值越大越稳定，但计算越慢。")
+        svd_candidate_neighbors = st.number_input(
+            "局部邻域点数",
+            min_value=2,
+            max_value=10000,
+            value=10,
+            step=1,
+            key="multi_line_svd_candidate_neighbors",
+        )
+        st.caption("局部邻域点数：每个种子点附近用于 SVD 拟合候选直线的 K 近邻数量。线较稀疏时可适当增大。")
+    else:
+        st.caption("迭代次数：每条直线拟合时 RANSAC 随机采样两点生成候选直线的最大次数。")
+        svd_candidate_neighbors = 10
+
+    min_line_points = st.number_input(
+        "最小直线点数",
+        min_value=2,
+        max_value=200000000,
+        value=15,
+        step=1,
+        key="multi_line_min_line_points",
+    )
+    st.caption("最小直线点数：小于该点数的候选直线不会保留，用于过滤零散短线或噪声。")
+
+    max_lines = st.number_input(
+        "最大直线数量",
+        min_value=1,
+        max_value=1000,
+        value=5,
+        step=1,
+        key="multi_line_max_lines",
+    )
+    st.caption("最大直线数量：最多连续提取多少条直线，避免分割过多。")
+
+    random_seed = st.number_input(
+        "随机种子",
+        min_value=0,
+        max_value=2147483647,
+        value=42,
+        key="multi_line_random_seed",
+    )
+    st.caption("随机种子：控制 RANSAC 采样顺序和多直线结果的随机着色，固定后结果更容易复现。")
+
+    if st.button("计算多条直线分割", use_container_width=True, key="btn_run_multi_line_fit"):
+        try:
+            result = run_multi_line_segmentation(
+                source_current,
+                distance_threshold=float(distance_threshold),
+                num_iterations=int(num_iterations),
+                min_line_points=int(min_line_points),
+                max_lines=int(max_lines),
+                random_seed=int(random_seed),
+                method=str(method),
+                svd_candidate_neighbors=int(svd_candidate_neighbors),
+            )
+        except ValueError as exc:
+            st.error(f"多直线分割失败: {exc}")
+        else:
+            st.session_state.multi_line_result_cloud = result.merged_line_cloud
+            st.session_state.multi_line_remaining_cloud = result.remaining_cloud
+            st.session_state.multi_line_line_clouds = result.line_clouds
+            st.session_state.multi_line_line_indices = result.line_indices
+            st.session_state.multi_line_directions = [
+                direction.tolist() for direction in result.directions
+            ]
+            st.session_state.multi_line_points = [
+                point.tolist() for point in result.points_on_lines
+            ]
+            st.session_state.multi_line_line_sizes = result.line_sizes
+
+            st.success(
+                f"多直线分割完成: 算法={method_labels.get(str(method), str(method))}, "
+                f"提取 {len(result.line_clouds)} 条直线, "
+                f"直线点数={result.extracted_point_count}, 剩余点数={result.remaining_point_count}"
+            )
+
+    result_cloud = st.session_state.multi_line_result_cloud
+    remaining_cloud = st.session_state.multi_line_remaining_cloud
+    line_clouds = st.session_state.multi_line_line_clouds
+    line_indices = st.session_state.multi_line_line_indices
+    line_directions = st.session_state.multi_line_directions
+    line_points = st.session_state.multi_line_points
+    line_sizes = st.session_state.multi_line_line_sizes
+    if (
+        result_cloud is not None
+        and remaining_cloud is not None
+        and line_clouds is not None
+        and line_indices is not None
+        and line_directions is not None
+        and line_points is not None
+    ):
+        st.plotly_chart(
+            build_point_cloud_figure(
+                result_cloud,
+                "多直线分割结果（不同颜色表示不同直线）",
+            ),
+            use_container_width=True,
+        )
+        st.plotly_chart(
+            build_point_cloud_figure(
+                remaining_cloud,
+                "剩余非直线点云",
+            ),
+            use_container_width=True,
+        )
+
+        if line_sizes is not None and len(line_sizes) > 0:
+            st.caption("各直线点数: " + np.array2string(np.asarray(line_sizes), separator=", "))
+            preview_count = min(5, len(line_directions))
+            preview_directions = np.asarray(line_directions[:preview_count], dtype=float)
+            preview_points = np.asarray(line_points[:preview_count], dtype=float)
+            st.caption(
+                "前几条直线方向向量:\n"
+                + np.array2string(
+                    preview_directions,
+                    formatter={"float_kind": lambda x: f"{x: .6f}"},
+                )
+            )
+            st.caption(
+                "前几条直线上一点:\n"
+                + np.array2string(
+                    preview_points,
+                    formatter={"float_kind": lambda x: f"{x: .6f}"},
+                )
+            )
+
+            line_options = [int(i) for i in range(1, len(line_clouds) + 1)]
+            current_selected_lines = st.session_state.get("multi_line_selected_lines")
+            if not isinstance(current_selected_lines, list):
+                st.session_state.multi_line_selected_lines = line_options[:1]
+
+            select_all_col, clear_col = st.columns(2)
+            with select_all_col:
+                if st.button("全选直线", use_container_width=True, key="btn_multi_line_select_all"):
+                    st.session_state.multi_line_selected_lines = line_options
+                    st.rerun()
+            with clear_col:
+                if st.button("清空选择", use_container_width=True, key="btn_multi_line_clear_selection"):
+                    st.session_state.multi_line_selected_lines = []
+                    st.rerun()
+
+            selected_lines = st.multiselect(
+                "选择要显示或应用的直线",
+                options=line_options,
+                key="multi_line_selected_lines",
+                help="直线编号从 1 开始，可多选。",
+            )
+
+            if selected_lines:
+                selected_idx_arrays = [
+                    np.asarray(line_indices[int(line_id) - 1], dtype=np.int32) for line_id in selected_lines
+                ]
+                if selected_idx_arrays:
+                    selected_indices = np.unique(np.concatenate(selected_idx_arrays)).astype(np.int32)
+                else:
+                    selected_indices = np.empty((0,), dtype=np.int32)
+                if selected_indices.size > 0:
+                    selected_preview_cloud = source_current.select_by_index(selected_indices.tolist())
+                    st.plotly_chart(
+                        build_point_cloud_figure(
+                            selected_preview_cloud,
+                            "所选直线点云预览（原始颜色）",
+                        ),
+                        use_container_width=True,
+                    )
+                    st.caption(
+                        "已选直线: "
+                        + ", ".join([str(line_id) for line_id in selected_lines])
+                        + f" | 点数={int(selected_indices.size)}"
+                    )
+
+        st.markdown("**更新当前点云**")
+        apply_target = st.radio(
+            "选择要应用的结果",
+            ["提取出的所有直线点", "剩余非直线点"],
+            key="multi_line_apply_target",
+            horizontal=True,
+        )
+
+        if st.button(
+            "应用多直线分割结果到当前点云",
+            use_container_width=True,
+            key="btn_apply_multi_line_fit",
+        ):
+            select = "lines" if apply_target == "提取出的所有直线点" else "remaining"
+            if select == "lines":
+                stacked_line_indices = [np.asarray(idx, dtype=np.int32) for idx in line_indices]
+                if stacked_line_indices:
+                    selected_indices = np.unique(np.concatenate(stacked_line_indices)).astype(np.int32)
+                else:
+                    selected_indices = np.empty((0,), dtype=np.int32)
+                if selected_indices.size == 0:
+                    st.warning("没有可应用的直线点。")
+                    return
+                target_cloud = source_current.select_by_index(selected_indices.tolist())
+            else:
+                target_cloud = remaining_cloud
+            target_title = (
+                "多直线分割（更新为所有直线点）"
+                if select == "lines"
+                else "多直线分割（更新为剩余非直线点）"
+            )
+            target_message = (
+                "已将提取出的所有直线点应用到当前点云。"
+                if select == "lines"
+                else "已将剩余非直线点应用到当前点云。"
+            )
+            _apply_cloud_to_current(
+                cloud=target_cloud,
+                op="run_multi_line_segmentation",
+                title=target_title,
+                params={
+                    "method": str(method),
+                    "distance_threshold": float(distance_threshold),
+                    "num_iterations": int(num_iterations),
+                    "min_line_points": int(min_line_points),
+                    "max_lines": int(max_lines),
+                    "random_seed": int(random_seed),
+                    "svd_candidate_neighbors": int(svd_candidate_neighbors),
+                    "select": select,
+                },
+                success_message=target_message,
+            )
+
+        if st.button(
+            "应用所选直线到当前点云",
+            use_container_width=True,
+            key="btn_apply_selected_multi_line_fit",
+        ):
+            selected_lines = st.session_state.get("multi_line_selected_lines", [])
+            if not isinstance(selected_lines, list) or len(selected_lines) == 0:
+                st.warning("请先选择至少一条直线。")
+            else:
+                valid_line_indices = [
+                    int(line_id) - 1
+                    for line_id in selected_lines
+                    if 1 <= int(line_id) <= len(line_clouds)
+                ]
+                if not valid_line_indices:
+                    st.warning("所选直线编号无效。")
+                else:
+                    selected_idx_arrays = [
+                        np.asarray(line_indices[idx], dtype=np.int32) for idx in valid_line_indices
+                    ]
+                    if not selected_idx_arrays:
+                        st.warning("所选直线没有有效点。")
+                    else:
+                        selected_indices = np.unique(np.concatenate(selected_idx_arrays)).astype(np.int32)
+                        if selected_indices.size == 0:
+                            st.warning("所选直线没有有效点。")
+                            return
+                        selected_cloud = source_current.select_by_index(selected_indices.tolist())
+                        _apply_cloud_to_current(
+                            cloud=selected_cloud,
+                            op="run_multi_line_segmentation_select_lines",
+                            title="多直线分割（更新为所选直线）",
+                            params={
+                                "method": str(method),
+                                "distance_threshold": float(distance_threshold),
+                                "num_iterations": int(num_iterations),
+                                "min_line_points": int(min_line_points),
+                                "max_lines": int(max_lines),
+                                "random_seed": int(random_seed),
+                                "svd_candidate_neighbors": int(svd_candidate_neighbors),
+                                "selected_lines": [int(line_id) for line_id in selected_lines],
+                            },
+                            success_message="已将所选直线应用到当前点云。",
+                        )
+
+
 def _render_circle3d_fit_module() -> None:
     source_current = st.session_state.source_current
     if source_current is None:
@@ -1343,8 +1666,8 @@ def _render_quadric_surface_fit_module() -> None:
 def render_fitting_tab() -> None:
     st.subheader("点云拟合")
 
-    plane_tab, multi_plane_tab, line_tab, circle3d_tab, quadric_tab, region_tab, sphere_tab = st.tabs(
-        ["平面拟合", "多平面分割", "空间直线拟合", "空间圆拟合", "二次曲面拟合", "区域生长分割", "球体拟合"]
+    plane_tab, multi_plane_tab, line_tab, multi_line_tab, circle3d_tab, quadric_tab, region_tab, sphere_tab = st.tabs(
+        ["平面拟合", "多平面分割", "空间直线拟合", "多直线分割", "空间圆拟合", "二次曲面拟合", "区域生长分割", "球体拟合"]
     )
 
     with plane_tab:
@@ -1355,6 +1678,9 @@ def render_fitting_tab() -> None:
 
     with line_tab:
         _render_line_fit_module()
+
+    with multi_line_tab:
+        _render_multi_line_fit_module()
 
     with circle3d_tab:
         _render_circle3d_fit_module()
