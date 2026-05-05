@@ -21,6 +21,7 @@ class RegistrationResult:
     transformation: np.ndarray
     fitness: float
     inlier_rmse: float
+    rmse: float
     transformed_source: o3d.geometry.PointCloud
 
 
@@ -29,6 +30,7 @@ class CoarseRegistrationResult:
     transformation: np.ndarray
     fitness: float
     inlier_rmse: float
+    rmse: float
     transformed_source: o3d.geometry.PointCloud
 
 
@@ -114,6 +116,16 @@ def _evaluate_registration_result(
     return float(evaluation.fitness), float(evaluation.inlier_rmse)
 
 
+def _point_cloud_distance_rmse(
+    transformed_source: o3d.geometry.PointCloud,
+    target: o3d.geometry.PointCloud,
+) -> float:
+    distances = np.asarray(transformed_source.compute_point_cloud_distance(target), dtype=float)
+    if distances.size == 0:
+        return float("nan")
+    return float(np.sqrt(np.mean(distances * distances)))
+
+
 # ---------------------------------------------------------------------------
 # Public API
 # ---------------------------------------------------------------------------
@@ -166,11 +178,13 @@ def run_global_registration(
 
     transformed_source = clone_point_cloud(source)
     transformed_source.transform(result.transformation)
+    rmse = _point_cloud_distance_rmse(transformed_source, target)
 
     return CoarseRegistrationResult(
         transformation=np.asarray(result.transformation),
         fitness=float(result.fitness),
         inlier_rmse=float(result.inlier_rmse),
+        rmse=rmse,
         transformed_source=transformed_source,
     )
 
@@ -206,11 +220,13 @@ def run_fast_global_registration(
 
     transformed_source = clone_point_cloud(source)
     transformed_source.transform(result.transformation)
+    rmse = _point_cloud_distance_rmse(transformed_source, target)
 
     return CoarseRegistrationResult(
         transformation=np.asarray(result.transformation),
         fitness=float(result.fitness),
         inlier_rmse=float(result.inlier_rmse),
+        rmse=rmse,
         transformed_source=transformed_source,
     )
 
@@ -258,6 +274,7 @@ def run_pca_coarse_registration(
 
     transformed_source = clone_point_cloud(source)
     transformed_source.transform(best_transformation)
+    rmse = _point_cloud_distance_rmse(transformed_source, target)
     fitness, inlier_rmse = _evaluate_registration_result(
         source,
         target,
@@ -269,6 +286,7 @@ def run_pca_coarse_registration(
         transformation=np.asarray(best_transformation),
         fitness=fitness,
         inlier_rmse=inlier_rmse,
+        rmse=rmse,
         transformed_source=transformed_source,
     )
 
@@ -336,11 +354,13 @@ def run_icp_registration(
 
     transformed_source = clone_point_cloud(source)
     transformed_source.transform(result.transformation)
+    rmse = _point_cloud_distance_rmse(transformed_source, target)
 
     return RegistrationResult(
         transformation=np.asarray(result.transformation),
         fitness=float(result.fitness),
         inlier_rmse=float(result.inlier_rmse),
+        rmse=rmse,
         transformed_source=transformed_source,
     )
 

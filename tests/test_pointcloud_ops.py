@@ -325,6 +325,7 @@ def test_pca_coarse_registration_aligns_translated_cloud() -> None:
     np.testing.assert_allclose(result.transformation[:3, 3], [0.4, -0.2, 0.7], atol=1e-6)
     assert result.fitness == 1.0
     assert result.inlier_rmse < 1e-6
+    assert result.rmse < 1e-6
 
 
 def test_robust_icp_rejects_invalid_loss_scale() -> None:

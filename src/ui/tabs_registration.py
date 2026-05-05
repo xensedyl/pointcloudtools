@@ -192,7 +192,8 @@ def _render_coarse_registration_module(source_current, target_cloud, suggested_v
             st.session_state.coarse_registration_params = workflow_params
             st.success(
                 f"粗配准完成: fitness={coarse_result.fitness:.4f}, "
-                f"inlier_rmse={coarse_result.inlier_rmse:.6f}"
+                f"inlier_rmse={coarse_result.inlier_rmse:.6f}, "
+                f"RMSE={coarse_result.rmse:.6f}"
             )
 
     coarse_result = st.session_state.coarse_registration_result
@@ -205,6 +206,14 @@ def _render_coarse_registration_module(source_current, target_cloud, suggested_v
             ),
             use_container_width=True,
         )
+        st.info(
+            "配准精度评价：fitness 表示阈值内对应点比例，inlier_rmse 是阈值内内点的均方根误差；"
+            "RMSE 是变换后 Source 到 Target 的所有最近邻距离均方根，计算方式为 sqrt(mean(distance^2))。"
+        )
+        metric_cols = st.columns(3)
+        metric_cols[0].metric("Fitness", f"{coarse_result.fitness:.4f}")
+        metric_cols[1].metric("Inlier RMSE", f"{coarse_result.inlier_rmse:.6f}")
+        metric_cols[2].metric("RMSE", f"{coarse_result.rmse:.6f}")
         st.write("粗配准变换矩阵")
         st.code(
             np.array2string(
@@ -225,8 +234,8 @@ def _render_coarse_registration_module(source_current, target_cloud, suggested_v
 
 def _render_fine_registration_module(source_current, target_cloud, suggested_corr: float) -> None:
     st.info(
-        "精配准使用 ICP 在初始位姿附近做局部优化。这里不再自动使用粗配准结果作为 ICP 初值；"
-        "如果需要基于粗配准继续精配准，请先在粗配准模块中应用粗配准结果到当前点云，再运行 ICP。"
+        "精配准是在初始位姿附近做局部优化的配准步骤。这里不再自动使用粗配准结果作为初值；"
+        "如果需要基于粗配准继续精配准，请先在粗配准模块中应用粗配准结果到当前点云，再运行精配准。"
     )
 
     method_labels = {
@@ -236,8 +245,8 @@ def _render_fine_registration_module(source_current, target_cloud, suggested_cor
         "generalized_icp": "GICP 配准（Generalized ICP）",
     }
     method_run_labels = {
-        "point_to_point": "运行点到点 ICP 精配准",
-        "point_to_plane": "运行点到面 ICP 精配准",
+        "point_to_point": "运行点到点精配准",
+        "point_to_plane": "运行点到面精配准",
         "robust_point_to_plane": "运行鲁棒损失 ICP 精配准",
         "generalized_icp": "运行 GICP 精配准",
     }
@@ -255,7 +264,7 @@ def _render_fine_registration_module(source_current, target_cloud, suggested_cor
     }
 
     method = st.selectbox(
-        "ICP 方法",
+        "精配准方法",
         options=["point_to_point", "point_to_plane", "robust_point_to_plane", "generalized_icp"],
         format_func=lambda x: method_labels.get(str(x), str(x)),
         key="icp_method",
@@ -312,7 +321,7 @@ def _render_fine_registration_module(source_current, target_cloud, suggested_cor
             "GICP 会综合点到点和局部面结构信息进行配准，适合有局部几何结构的点云。"
             "它仍然依赖较合理的初始位姿和最大对应点距离。"
         )
-    use_centroid_init = st.checkbox("使用质心平移作为 ICP 初值", value=True)
+    use_centroid_init = st.checkbox("使用质心平移作为精配准初值", value=False)
 
     current_method_label = method_result_labels.get(str(method), str(method))
     if st.button(method_run_labels.get(str(method), "运行精配准"), use_container_width=True, key="btn_run_icp_registration"):
@@ -324,7 +333,7 @@ def _render_fine_registration_module(source_current, target_cloud, suggested_cor
             initial_transform = np.eye(4)
             initial_transform[:3, 3] = target_center - source_center
             initial_mode = "centroid"
-            st.info("已使用质心平移作为 ICP 初始位姿。")
+            st.info("已使用质心平移作为精配准初始位姿。")
 
         try:
             if method == "generalized_icp":
@@ -381,7 +390,10 @@ def _render_fine_registration_module(source_current, target_cloud, suggested_cor
         st.session_state.registration_op = method_workflow_ops.get(str(method), "run_icp_registration")
         st.session_state.registration_title = f"{current_method_label} 精配准（应用到当前点云）"
         st.session_state.icp_registration_params = workflow_params
-        st.success(f"{current_method_label} 完成: fitness={result.fitness:.4f}, inlier_rmse={result.inlier_rmse:.6f}")
+        st.success(
+            f"{current_method_label} 完成: fitness={result.fitness:.4f}, "
+            f"inlier_rmse={result.inlier_rmse:.6f}, RMSE={result.rmse:.6f}"
+        )
         if result.fitness < 1e-4:
             st.warning(f"{current_method_label} fitness 非常低，可能对应点不足。请增大最大对应点距离，或先运行粗配准后再精配准。")
 
@@ -396,6 +408,14 @@ def _render_fine_registration_module(source_current, target_cloud, suggested_cor
             ),
             use_container_width=True,
         )
+        st.info(
+            "配准精度评价：fitness 表示阈值内对应点比例，inlier_rmse 是阈值内内点的均方根误差；"
+            "RMSE 是变换后 Source 到 Target 的所有最近邻距离均方根，计算方式为 sqrt(mean(distance^2))。"
+        )
+        metric_cols = st.columns(3)
+        metric_cols[0].metric("Fitness", f"{registration_result.fitness:.4f}")
+        metric_cols[1].metric("Inlier RMSE", f"{registration_result.inlier_rmse:.6f}")
+        metric_cols[2].metric("RMSE", f"{registration_result.rmse:.6f}")
         st.write(f"{st.session_state.get('registration_title', '精配准')}变换矩阵")
         matrix_text = np.array2string(
             registration_result.transformation,
@@ -406,7 +426,7 @@ def _render_fine_registration_module(source_current, target_cloud, suggested_cor
             _apply_registered_cloud_to_current(
                 cloud=registered_source,
                 op=str(st.session_state.get("registration_op", "run_icp_registration")),
-                title=str(st.session_state.get("registration_title", "ICP 精配准（应用到当前点云）")),
+                title=str(st.session_state.get("registration_title", "精配准（应用到当前点云）")),
                 params=dict(st.session_state.get("icp_registration_params", {})),
                 success_message="已将精配准后的 Source 应用到当前点云。",
             )
