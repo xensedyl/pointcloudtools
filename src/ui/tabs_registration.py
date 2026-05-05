@@ -12,6 +12,7 @@ from utils import (
     run_corresponding_points_svd_registration,
     run_fast_global_registration,
     run_gicp_registration,
+    run_gm_point_to_plane_icp_registration,
     run_global_registration,
     run_icp_registration,
     run_l1_point_to_plane_icp_registration,
@@ -273,6 +274,7 @@ def _render_fine_registration_module(source_current, target_cloud, suggested_cor
         "point_to_plane": "点到面 ICP",
         "robust_point_to_plane": "鲁棒损失点到面 ICP",
         "l1_point_to_plane": "L1Loss 加权点到面 ICP",
+        "gm_point_to_plane": "German-McClure 加权点到面 ICP",
         "cauchy_point_to_plane": "Cauchy 加权点到面 ICP",
         "generalized_icp": "GICP 配准（Generalized ICP）",
         "corresponding_points_svd": "对应点集 SVD 配准",
@@ -282,6 +284,7 @@ def _render_fine_registration_module(source_current, target_cloud, suggested_cor
         "point_to_plane": "运行点到面精配准",
         "robust_point_to_plane": "运行鲁棒损失 ICP 精配准",
         "l1_point_to_plane": "运行 L1Loss 加权点到面 ICP",
+        "gm_point_to_plane": "运行 German-McClure 加权点到面 ICP",
         "cauchy_point_to_plane": "运行 Cauchy 加权点到面 ICP",
         "generalized_icp": "运行 GICP 精配准",
         "corresponding_points_svd": "运行对应点集 SVD 精配准",
@@ -291,6 +294,7 @@ def _render_fine_registration_module(source_current, target_cloud, suggested_cor
         "point_to_plane": "点到面 ICP",
         "robust_point_to_plane": "鲁棒损失 ICP",
         "l1_point_to_plane": "L1Loss 加权点到面 ICP",
+        "gm_point_to_plane": "German-McClure 加权点到面 ICP",
         "cauchy_point_to_plane": "Cauchy 加权点到面 ICP",
         "generalized_icp": "GICP",
         "corresponding_points_svd": "对应点集 SVD",
@@ -300,6 +304,7 @@ def _render_fine_registration_module(source_current, target_cloud, suggested_cor
         "point_to_plane": "run_icp_registration",
         "robust_point_to_plane": "run_robust_icp_registration",
         "l1_point_to_plane": "run_l1_point_to_plane_icp_registration",
+        "gm_point_to_plane": "run_gm_point_to_plane_icp_registration",
         "cauchy_point_to_plane": "run_cauchy_point_to_plane_icp_registration",
         "generalized_icp": "run_gicp_registration",
         "corresponding_points_svd": "run_corresponding_points_svd_registration",
@@ -312,6 +317,7 @@ def _render_fine_registration_module(source_current, target_cloud, suggested_cor
             "point_to_plane",
             "robust_point_to_plane",
             "l1_point_to_plane",
+            "gm_point_to_plane",
             "cauchy_point_to_plane",
             "generalized_icp",
             "corresponding_points_svd",
@@ -389,6 +395,22 @@ def _render_fine_registration_module(source_current, target_cloud, suggested_cor
         )
     else:
         cauchy_sigma = 0.5
+    if method == "gm_point_to_plane":
+        gm_sigma = st.number_input(
+            "German-McClure sigma",
+            min_value=0.00000001,
+            max_value=1000000.0,
+            value=0.5,
+            step=0.01,
+            format=UI_FLOAT_FORMAT,
+            key="icp_gm_sigma",
+        )
+        st.caption(
+            "German-McClure sigma：GMLoss 的尺度参数。sigma 越小，对大残差对应点抑制越强；"
+            "sigma 越大，越接近普通点到面 ICP。"
+        )
+    else:
+        gm_sigma = 0.5
     if method == "l1_point_to_plane":
         st.caption(
             "L1Loss 加权点到面 ICP 使用 L1 鲁棒损失降低离群对应点影响，不需要额外尺度参数。"
@@ -451,6 +473,21 @@ def _render_fine_registration_module(source_current, target_cloud, suggested_cor
                 workflow_params = {
                     "max_correspondence_distance": float(max_corr),
                     "max_iteration": int(max_iter),
+                    "initial_transform": initial_mode,
+                }
+            elif method == "gm_point_to_plane":
+                result = run_gm_point_to_plane_icp_registration(
+                    source=source_current,
+                    target=target_cloud,
+                    max_correspondence_distance=float(max_corr),
+                    max_iteration=int(max_iter),
+                    sigma=float(gm_sigma),
+                    initial_transform=initial_transform,
+                )
+                workflow_params = {
+                    "max_correspondence_distance": float(max_corr),
+                    "max_iteration": int(max_iter),
+                    "sigma": float(gm_sigma),
                     "initial_transform": initial_mode,
                 }
             elif method == "generalized_icp":

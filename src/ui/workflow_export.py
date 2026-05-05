@@ -205,6 +205,7 @@ def _required_registration_imports(step: dict[str, Any]) -> set[str]:
         "run_icp_registration",
         "run_robust_icp_registration",
         "run_l1_point_to_plane_icp_registration",
+        "run_gm_point_to_plane_icp_registration",
         "run_cauchy_point_to_plane_icp_registration",
         "run_gicp_registration",
         "run_corresponding_points_svd_registration",
@@ -813,6 +814,7 @@ def _emit_registration_step(step: dict[str, Any]) -> list[str]:
         "run_icp_registration",
         "run_robust_icp_registration",
         "run_l1_point_to_plane_icp_registration",
+        "run_gm_point_to_plane_icp_registration",
         "run_cauchy_point_to_plane_icp_registration",
         "run_gicp_registration",
         "run_corresponding_points_svd_registration",
@@ -858,6 +860,19 @@ def _emit_registration_step(step: dict[str, Any]) -> list[str]:
                     "        target=_target,",
                     f"        max_correspondence_distance={_literal(params.get('max_correspondence_distance'))},",
                     f"        max_iteration={_literal(params.get('max_iteration'))},",
+                    "        initial_transform=_initial_transform,",
+                    "    )",
+                ]
+            )
+        elif op == "run_gm_point_to_plane_icp_registration":
+            lines.extend(
+                [
+                    "    registration_result = run_gm_point_to_plane_icp_registration(",
+                    "        source=current,",
+                    "        target=_target,",
+                    f"        max_correspondence_distance={_literal(params.get('max_correspondence_distance'))},",
+                    f"        max_iteration={_literal(params.get('max_iteration'))},",
+                    f"        sigma={_literal(params.get('sigma', 0.5))},",
                     "        initial_transform=_initial_transform,",
                     "    )",
                 ]

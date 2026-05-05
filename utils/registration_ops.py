@@ -448,6 +448,26 @@ def run_l1_point_to_plane_icp_registration(
     )
 
 
+def run_gm_point_to_plane_icp_registration(
+    source: o3d.geometry.PointCloud,
+    target: o3d.geometry.PointCloud,
+    max_correspondence_distance: float,
+    max_iteration: int,
+    sigma: float = 0.5,
+    initial_transform: np.ndarray | None = None,
+) -> RegistrationResult:
+    return run_icp_registration(
+        source=source,
+        target=target,
+        max_correspondence_distance=max_correspondence_distance,
+        method="robust_point_to_plane",
+        max_iteration=max_iteration,
+        initial_transform=initial_transform,
+        loss="gm",
+        loss_scale=float(sigma),
+    )
+
+
 def run_gicp_registration(
     source: o3d.geometry.PointCloud,
     target: o3d.geometry.PointCloud,
