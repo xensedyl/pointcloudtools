@@ -1,12 +1,13 @@
 """点云配准操作。
 
 提供功能：
-- 粗配准：基于 FPFH 特征的 RANSAC 全局配准
+- 粗配准：基于 FPFH 特征的 RANSAC / FGR 全局配准、PCA 主轴粗配准
 - 精配准：ICP 迭代最近点配准（支持 Point-to-Point / Point-to-Plane）
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
+from itertools import product
 from typing import Literal
 
 import numpy as np
@@ -90,6 +91,27 @@ def _build_icp_loss(
     if loss == "tukey":
         return o3d.pipelines.registration.TukeyLoss(scale)
     raise ValueError("loss must be one of: l2, l1, huber, cauchy, gm, tukey")
+
+
+def _pca_basis(point_cloud: o3d.geometry.PointCloud) -> tuple[np.ndarray, np.ndarray]:
+    center, covariance = point_cloud.compute_mean_and_covariance()
+    basis, _, _ = np.linalg.svd(covariance)
+    return np.asarray(basis, dtype=float), np.asarray(center, dtype=float)
+
+
+def _evaluate_registration_result(
+    source: o3d.geometry.PointCloud,
+    target: o3d.geometry.PointCloud,
+    transformation: np.ndarray,
+    max_correspondence_distance: float,
+) -> tuple[float, float]:
+    evaluation = o3d.pipelines.registration.evaluate_registration(
+        source,
+        target,
+        max_correspondence_distance,
+        transformation,
+    )
+    return float(evaluation.fitness), float(evaluation.inlier_rmse)
 
 
 # ---------------------------------------------------------------------------
@@ -189,6 +211,64 @@ def run_fast_global_registration(
         transformation=np.asarray(result.transformation),
         fitness=float(result.fitness),
         inlier_rmse=float(result.inlier_rmse),
+        transformed_source=transformed_source,
+    )
+
+
+def run_pca_coarse_registration(
+    source: o3d.geometry.PointCloud,
+    target: o3d.geometry.PointCloud,
+    max_correspondence_distance: float,
+) -> CoarseRegistrationResult:
+    if source.is_empty():
+        raise ValueError("Source point cloud is empty.")
+    if target.is_empty():
+        raise ValueError("Target point cloud is empty.")
+    if max_correspondence_distance <= 0:
+        raise ValueError("max_correspondence_distance must be > 0")
+
+    source_basis, source_center = _pca_basis(source)
+    target_basis, target_center = _pca_basis(target)
+
+    best_transformation: np.ndarray | None = None
+    best_mean_distance = np.inf
+
+    for signs in product((-1.0, 1.0), repeat=3):
+        sign_matrix = np.diag(np.asarray(signs, dtype=float))
+        signed_source_basis = source_basis @ sign_matrix
+        rotation = target_basis @ signed_source_basis.T
+        if np.linalg.det(rotation) <= 0:
+            continue
+
+        translation = target_center - rotation @ source_center
+        transformation = np.eye(4)
+        transformation[:3, :3] = rotation
+        transformation[:3, 3] = translation
+
+        transformed_source = clone_point_cloud(source)
+        transformed_source.transform(transformation)
+        distances = np.asarray(transformed_source.compute_point_cloud_distance(target), dtype=float)
+        mean_distance = float(np.mean(distances)) if distances.size else np.inf
+        if mean_distance < best_mean_distance:
+            best_mean_distance = mean_distance
+            best_transformation = transformation
+
+    if best_transformation is None:
+        raise ValueError("PCA coarse registration failed to build a valid rotation.")
+
+    transformed_source = clone_point_cloud(source)
+    transformed_source.transform(best_transformation)
+    fitness, inlier_rmse = _evaluate_registration_result(
+        source,
+        target,
+        best_transformation,
+        max_correspondence_distance,
+    )
+
+    return CoarseRegistrationResult(
+        transformation=np.asarray(best_transformation),
+        fitness=fitness,
+        inlier_rmse=inlier_rmse,
         transformed_source=transformed_source,
     )
 

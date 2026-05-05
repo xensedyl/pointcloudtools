@@ -11,6 +11,7 @@ from utils import (
     run_gicp_registration,
     run_global_registration,
     run_icp_registration,
+    run_pca_coarse_registration,
     run_robust_icp_registration,
 )
 
@@ -61,6 +62,7 @@ def _render_coarse_registration_module(source_current, target_cloud, suggested_v
     method_labels = {
         "ransac": "FPFH + RANSAC 全局配准",
         "fgr": "快速全局配准（Fast Global Registration）",
+        "pca": "PCA 主轴粗配准",
     }
     method = st.selectbox(
         "粗配准方法",
@@ -69,31 +71,51 @@ def _render_coarse_registration_module(source_current, target_cloud, suggested_v
         key="coarse_registration_method",
     )
 
-    coarse_voxel = st.number_input(
-        "体素尺寸",
-        min_value=0.00000001,
-        max_value=1000.0,
-        value=float(st.session_state.get("coarse_voxel_size", suggested_voxel)),
-        step=0.0001,
-        format=UI_FLOAT_FORMAT,
-        key="coarse_voxel_size",
-    )
-    st.caption("体素尺寸：用于下采样、法线估计半径和 FPFH 特征半径。一般点云尺度越大，该值也应越大。")
+    if method == "pca":
+        st.info(
+            "PCA 主轴粗配准：分别计算源点云和目标点云的质心与主方向，将源点云主轴对齐到目标点云主轴。"
+            "算法会遍历主轴正负方向组合，并选择平均最近邻距离最小的变换。"
+            "该方法不依赖特征描述子，速度快，但对对称物体、局部点云或形状差异较大的点云可能出现轴方向歧义。"
+        )
+        pca_max_corr = st.number_input(
+            "PCA 结果评估距离阈值",
+            min_value=0.00000001,
+            max_value=1000.0,
+            value=float(st.session_state.get("pca_max_corr", suggested_voxel * 2.5)),
+            step=0.0001,
+            format=UI_FLOAT_FORMAT,
+            key="pca_max_corr",
+        )
+        st.caption("该阈值只用于计算 PCA 粗配准结果的 fitness 和 RMSE，不参与 PCA 主轴变换求解。")
+        coarse_voxel = suggested_voxel
+        distance_factor = 1.0
+    else:
+        coarse_voxel = st.number_input(
+            "体素尺寸",
+            min_value=0.00000001,
+            max_value=1000.0,
+            value=float(st.session_state.get("coarse_voxel_size", suggested_voxel)),
+            step=0.0001,
+            format=UI_FLOAT_FORMAT,
+            key="coarse_voxel_size",
+        )
+        st.caption("体素尺寸：用于下采样、法线估计半径和 FPFH 特征半径。一般点云尺度越大，该值也应越大。")
 
-    default_factor = 1.5 if method == "ransac" else 0.5
-    distance_factor = st.number_input(
-        "距离阈值倍率",
-        min_value=0.01,
-        max_value=1000.0,
-        value=default_factor,
-        step=0.001,
-        format=UI_FLOAT_FORMAT,
-        key=f"coarse_{method}_distance_factor",
-    )
-    st.caption(
-        "实际最大对应距离 = 体素尺寸 × 距离阈值倍率。FGR 示例中 distance_threshold=0.5，"
-        "这里等价于体素尺寸为 1 时倍率为 0.5。"
-    )
+        default_factor = 1.5 if method == "ransac" else 0.5
+        distance_factor = st.number_input(
+            "距离阈值倍率",
+            min_value=0.01,
+            max_value=1000.0,
+            value=default_factor,
+            step=0.001,
+            format=UI_FLOAT_FORMAT,
+            key=f"coarse_{method}_distance_factor",
+        )
+        st.caption(
+            "实际最大对应距离 = 体素尺寸 × 距离阈值倍率。FGR 示例中 distance_threshold=0.5，"
+            "这里等价于体素尺寸为 1 时倍率为 0.5。"
+        )
+        pca_max_corr = suggested_voxel * 2.5
 
     if method == "ransac":
         ransac_n = st.number_input("RANSAC 点数", min_value=3, max_value=64, value=4, key="coarse_ransac_n")
@@ -121,7 +143,17 @@ def _render_coarse_registration_module(source_current, target_cloud, suggested_v
 
     if st.button("运行粗配准", use_container_width=True, key="btn_run_coarse_registration"):
         try:
-            if method == "fgr":
+            if method == "pca":
+                coarse_result = run_pca_coarse_registration(
+                    source=source_current,
+                    target=target_cloud,
+                    max_correspondence_distance=float(pca_max_corr),
+                )
+                workflow_op = "run_pca_coarse_registration"
+                workflow_params = {
+                    "max_correspondence_distance": float(pca_max_corr),
+                }
+            elif method == "fgr":
                 coarse_result = run_fast_global_registration(
                     source=source_current,
                     target=target_cloud,

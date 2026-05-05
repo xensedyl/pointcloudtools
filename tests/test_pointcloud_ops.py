@@ -31,6 +31,7 @@ from utils.registration_ops import (
     run_fast_global_registration,
     run_gicp_registration,
     run_icp_registration,
+    run_pca_coarse_registration,
     run_robust_icp_registration,
 )
 from utils.fitting_ops import (
@@ -299,6 +300,33 @@ def test_fast_global_registration_rejects_invalid_parameters() -> None:
         raise AssertionError("Expected ValueError for invalid voxel_size.")
 
 
+def test_pca_coarse_registration_aligns_translated_cloud() -> None:
+    source = _build_point_cloud(
+        np.array(
+            [
+                [0.0, 0.0, 0.0],
+                [1.0, 0.0, 0.0],
+                [0.0, 2.0, 0.0],
+                [0.0, 0.0, 3.0],
+                [1.0, 2.0, 3.0],
+            ],
+            dtype=float,
+        )
+    )
+    target = _build_point_cloud(np.asarray(source.points) + np.array([0.4, -0.2, 0.7]))
+
+    result = run_pca_coarse_registration(
+        source=source,
+        target=target,
+        max_correspondence_distance=0.05,
+    )
+
+    np.testing.assert_allclose(result.transformation[:3, :3], np.eye(3), atol=1e-6)
+    np.testing.assert_allclose(result.transformation[:3, 3], [0.4, -0.2, 0.7], atol=1e-6)
+    assert result.fitness == 1.0
+    assert result.inlier_rmse < 1e-6
+
+
 def test_robust_icp_rejects_invalid_loss_scale() -> None:
     cloud = _build_planar_cloud(grid_size=3, z_value=0.0)
 
@@ -497,6 +525,30 @@ def test_build_workflow_script_supports_fast_global_registration() -> None:
     assert "run_fast_global_registration(" in script
     assert "voxel_size=0.05" in script
     assert "distance_factor=0.5" in script
+    assert "current = _coarse_result.transformed_source" in script
+    assert "    run_global_registration," not in script
+    assert "pcutils." not in script
+
+
+def test_build_workflow_script_supports_pca_coarse_registration() -> None:
+    script = build_workflow_script(
+        [
+            {
+                "category": "registration",
+                "op": "run_pca_coarse_registration",
+                "title": "PCA 主轴粗配准",
+                "params": {
+                    "max_correspondence_distance": 0.2,
+                    "apply_to_current": True,
+                },
+            }
+        ]
+    )
+
+    assert "from utils import (" in script
+    assert "    run_pca_coarse_registration," in script
+    assert "run_pca_coarse_registration(" in script
+    assert "max_correspondence_distance=0.2" in script
     assert "current = _coarse_result.transformed_source" in script
     assert "    run_global_registration," not in script
     assert "pcutils." not in script

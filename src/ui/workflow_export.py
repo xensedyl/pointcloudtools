@@ -200,6 +200,7 @@ def _required_registration_imports(step: dict[str, Any]) -> set[str]:
     if op in {
         "run_global_registration",
         "run_fast_global_registration",
+        "run_pca_coarse_registration",
         "run_icp_registration",
         "run_robust_icp_registration",
         "run_gicp_registration",
@@ -773,6 +774,23 @@ def _emit_registration_step(step: dict[str, Any]) -> list[str]:
                 "        target=_target,",
                 f"        voxel_size={_literal(params.get('voxel_size'))},",
                 f"        distance_factor={_literal(params.get('distance_factor'))},",
+                "    )",
+            ]
+        )
+        if params.get("apply_to_current"):
+            lines.append("    current = _coarse_result.transformed_source")
+    elif op == "run_pca_coarse_registration":
+        lines.extend(
+            [
+                "    if target_path is None:",
+                "        raise ValueError('Registration requires --target path.')",
+                "    _target = o3d.io.read_point_cloud(target_path)",
+                "    if _target.is_empty():",
+                "        raise ValueError(f'Target point cloud is empty: {target_path}')",
+                "    _coarse_result = run_pca_coarse_registration(",
+                "        source=current,",
+                "        target=_target,",
+                f"        max_correspondence_distance={_literal(params.get('max_correspondence_distance'))},",
                 "    )",
             ]
         )
