@@ -391,6 +391,74 @@ def build_bounding_box_figure(
     return fig
 
 
+def build_point_cloud_centroid_figure(
+    point_cloud: o3d.geometry.PointCloud,
+    centroid: np.ndarray,
+    title: str,
+    max_points: int | None = DEFAULT_MAX_POINTS,
+) -> go.Figure:
+    sampled_points, sampled_colors = _extract_points_and_colors(
+        point_cloud=point_cloud,
+        max_points=max_points,
+        fallback_color=(0.1, 0.5, 0.9),
+    )
+
+    centroid = np.asarray(centroid, dtype=np.float64).reshape(3)
+
+    fig = go.Figure()
+
+    if sampled_points.shape[0] > 0:
+        fig.add_trace(
+            go.Scatter3d(
+                x=sampled_points[:, 0],
+                y=sampled_points[:, 1],
+                z=sampled_points[:, 2],
+                mode="markers",
+                marker={
+                    "size": DEFAULT_MARKER_SIZE,
+                    "opacity": 0.85,
+                    "color": _to_rgb_strings(sampled_colors),
+                },
+                name="Point Cloud",
+            )
+        )
+
+    fig.add_trace(
+        go.Scatter3d(
+            x=[float(centroid[0])],
+            y=[float(centroid[1])],
+            z=[float(centroid[2])],
+            mode="markers",
+            marker={
+                "size": 6,
+                "opacity": 1.0,
+                "color": "rgb(220,60,60)",
+                "symbol": "diamond",
+            },
+            name="Centroid",
+        )
+    )
+
+    scene_points = centroid.reshape(1, 3)
+    if sampled_points.shape[0] > 0:
+        scene_points = np.vstack([sampled_points, scene_points])
+
+    fig.update_layout(
+        title=title,
+        template="plotly_white",
+        scene=_build_scene(scene_points),
+        margin={"l": 0, "r": 0, "t": 45, "b": 0},
+        legend={
+            "orientation": "h",
+            "yanchor": "bottom",
+            "y": 1.02,
+            "xanchor": "right",
+            "x": 1,
+        },
+    )
+    return fig
+
+
 def _line_set_trace(
     line_set: o3d.geometry.LineSet,
     *,

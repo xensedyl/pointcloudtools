@@ -4,6 +4,7 @@ import streamlit as st
 
 from src.ui.state import init_state
 from src.ui.tabs import (
+    render_basic_tab,
     render_cluster_tab,
     render_crop_tab,
     render_downsample_tab,
@@ -19,13 +20,14 @@ from src.ui.views import render_overview, render_sidebar
 def main() -> None:
     st.set_page_config(page_title="PointCloudTools", layout="wide")
     st.title("PointCloudTools · 点云处理 UI")
-    st.caption("滤波 / 下采样 / 裁剪 / 点云拟合 / 点云特征 / 聚类 / 粗配准 + ICP")
+    st.caption("基础操作 / 滤波 / 下采样 / 裁剪 / 点云拟合 / 点云特征 / 聚类 / 粗配准 + 精配准")
 
     init_state()
     render_sidebar()
 
     (
         tab_overview,
+        tab_basic,
         tab_filter,
         tab_downsample,
         tab_crop,
@@ -36,6 +38,7 @@ def main() -> None:
         tab_export,
     ) = st.tabs([
         "总览",
+        "基础操作",
         "滤波",
         "下采样",
         "裁剪",
@@ -48,6 +51,9 @@ def main() -> None:
 
     with tab_filter:
         render_filter_tab()
+
+    with tab_basic:
+        render_basic_tab()
 
     with tab_downsample:
         render_downsample_tab()

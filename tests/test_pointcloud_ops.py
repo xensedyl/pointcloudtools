@@ -6,6 +6,7 @@ from zipfile import ZipFile
 import numpy as np
 import open3d as o3d
 
+from utils.basic_ops import run_point_cloud_centroid
 from utils.filter_ops import (
     apply_curvature_aware_downsample,
     apply_farthest_point_downsample,
@@ -592,6 +593,28 @@ def test_build_workflow_script_supports_fpfh_feature() -> None:
     assert "pcutils." not in script
 
 
+def test_build_workflow_script_supports_point_cloud_centroid() -> None:
+    script = build_workflow_script(
+        [
+            {
+                "category": "source",
+                "op": "run_point_cloud_centroid",
+                "title": "计算点云质心",
+                "params": {
+                    "method": "numpy_mean",
+                },
+            }
+        ]
+    )
+
+    assert "from utils import (" in script
+    assert "    run_point_cloud_centroid," in script
+    assert "run_point_cloud_centroid(" in script
+    assert 'method="numpy_mean"' in script
+    assert "current = _centroid_result" not in script
+    assert "pcutils." not in script
+
+
 def test_build_workflow_script_supports_pyransac3d_plane_fit() -> None:
     script = build_workflow_script(
         [
@@ -1039,6 +1062,30 @@ def test_fpfh_feature_returns_33_dimensional_descriptors() -> None:
     assert result.num_points == len(cloud.points)
     assert result.data.shape == (33, len(cloud.points))
     assert result.normal_cloud.has_normals()
+
+
+def test_run_point_cloud_centroid_supports_two_methods() -> None:
+    cloud = _build_point_cloud(
+        np.array(
+            [
+                [0.0, 0.0, 0.0],
+                [2.0, 0.0, 0.0],
+                [0.0, 4.0, 0.0],
+                [0.0, 0.0, 6.0],
+            ],
+            dtype=float,
+        )
+    )
+
+    result_open3d = run_point_cloud_centroid(cloud, method="open3d")
+    result_numpy = run_point_cloud_centroid(cloud, method="numpy_mean")
+
+    expected = np.array([0.5, 1.0, 1.5], dtype=float)
+    assert np.allclose(result_open3d.center, expected)
+    assert np.allclose(result_numpy.center, expected)
+    assert result_open3d.method == "open3d"
+    assert result_numpy.method == "numpy_mean"
+    assert result_open3d.point_count == 4
 
 
 def test_normal_estimation_aligns_with_reference_direction() -> None:

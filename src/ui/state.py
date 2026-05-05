@@ -28,6 +28,9 @@ def init_state() -> None:
         "source_original": None,
         "source_current": None,
         "source_mesh_original": None,
+        "point_cloud_centroid": None,
+        "point_cloud_centroid_method": None,
+        "point_cloud_centroid_point_count": None,
         "source_clustered": None,
         "source_cluster_labels": None,
         "cluster_last_method": None,
@@ -218,6 +221,9 @@ def clear_registration_workflow_steps() -> None:
 
 def clear_analysis_state() -> None:
     st.session_state.source_clustered = None
+    st.session_state.point_cloud_centroid = None
+    st.session_state.point_cloud_centroid_method = None
+    st.session_state.point_cloud_centroid_point_count = None
     st.session_state.source_cluster_labels = None
     st.session_state.cluster_last_method = None
     st.session_state.cluster_last_params = None

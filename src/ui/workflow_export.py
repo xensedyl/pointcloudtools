@@ -141,6 +141,7 @@ def _required_source_imports(step: dict[str, Any]) -> set[str]:
         "run_sphere_least_squares",
         "run_sphere_nonlinear_least_squares",
         "run_quadric_surface_fitting",
+        "run_point_cloud_centroid",
         "run_normal_estimation",
         "run_bounding_boxes",
         "run_fpfh_feature",
@@ -509,6 +510,12 @@ def _emit_source_step(step: dict[str, Any]) -> list[str]:
             f"dependent_axis={_literal(params.get('dependent_axis', 'z'))})"
         )
         lines.append("    current = _quadric_result.inlier_cloud")
+    elif op == "run_point_cloud_centroid":
+        lines.append(
+            "    _centroid_result = run_point_cloud_centroid("
+            "current, "
+            f"method={_literal(params.get('method', 'open3d'))})"
+        )
     elif op == "run_normal_estimation":
         normal_lines = [
             "    _normal_result = run_normal_estimation(",

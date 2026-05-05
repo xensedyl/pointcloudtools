@@ -1,5 +1,9 @@
 """Utility modules for point cloud processing."""
 
+from .basic_ops import (
+    PointCloudCentroidResult,
+    run_point_cloud_centroid,
+)
 from .io_utils import (
     SUPPORTED_EXTENSIONS,
     clone_point_cloud,
@@ -94,6 +98,7 @@ from .fitting_ops import (
     run_sphere_segmentation,
 )
 from .viz_utils import (
+    build_point_cloud_centroid_figure,
     build_bounding_box_figure,
     build_circle3d_fit_figure,
     build_convex_hull_figure,
@@ -110,6 +115,7 @@ from .viz_utils import (
 )
 
 __all__ = [
+    "PointCloudCentroidResult",
     "CoarseRegistrationResult",
     "BoundingBoxResult",
     "Circle3DFitResult",
@@ -131,6 +137,7 @@ __all__ = [
     "SUPPORTED_EXTENSIONS",
     "RegistrationResult",
     "SphereFitResult",
+    "build_point_cloud_centroid_figure",
     "apply_axis_aligned_crop",
     "apply_curvature_aware_downsample",
     "apply_farthest_point_downsample",
@@ -164,6 +171,7 @@ __all__ = [
     "point_clouds_to_zip_bytes",
     "run_dbscan_clustering",
     "run_bounding_boxes",
+    "run_point_cloud_centroid",
     "run_circle3d_indirect_adjustment",
     "run_circle3d_least_squares",
     "run_circle3d_nonlinear_least_squares",
