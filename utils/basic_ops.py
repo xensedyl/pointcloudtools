@@ -35,6 +35,15 @@ class PointCloudBoundsResult:
     point_count: int
 
 
+@dataclass(slots=True)
+class PointCloudStatisticsResult:
+    mean: np.ndarray
+    variance: np.ndarray
+    standard_deviation: np.ndarray
+    point_count: int
+    ddof: int
+
+
 def _validate_points(point_cloud: o3d.geometry.PointCloud) -> np.ndarray:
     if point_cloud.is_empty():
         raise ValueError("Point cloud is empty.")
@@ -111,4 +120,39 @@ def run_point_cloud_bounds(point_cloud: o3d.geometry.PointCloud) -> PointCloudBo
         max_bound=max_bound,
         extent=extent,
         point_count=int(points.shape[0]),
+    )
+
+
+def run_point_cloud_statistics(
+    point_cloud: o3d.geometry.PointCloud,
+    *,
+    ddof: int = 1,
+) -> PointCloudStatisticsResult:
+    points = _validate_points(point_cloud)
+    point_count = int(points.shape[0])
+    if ddof < 0:
+        raise ValueError("ddof must be >= 0")
+    if point_count <= ddof:
+        raise ValueError("Point cloud must contain more points than ddof.")
+
+    mean = np.mean(points, axis=0).astype(np.float64)
+    variance = np.var(points, axis=0, ddof=ddof).astype(np.float64)
+    standard_deviation = np.std(points, axis=0, ddof=ddof).astype(np.float64)
+
+    if (
+        mean.shape != (3,)
+        or variance.shape != (3,)
+        or standard_deviation.shape != (3,)
+        or not np.all(np.isfinite(mean))
+        or not np.all(np.isfinite(variance))
+        or not np.all(np.isfinite(standard_deviation))
+    ):
+        raise ValueError("Computed statistics are invalid.")
+
+    return PointCloudStatisticsResult(
+        mean=mean,
+        variance=variance,
+        standard_deviation=standard_deviation,
+        point_count=point_count,
+        ddof=int(ddof),
     )

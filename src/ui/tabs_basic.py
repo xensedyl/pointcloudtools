@@ -12,6 +12,7 @@ from utils import (
     run_point_cloud_bounds,
     run_point_cloud_centroid,
     run_point_cloud_demean,
+    run_point_cloud_statistics,
 )
 
 from .state import (
@@ -236,6 +237,89 @@ def _render_bounds_module(source_current: o3d.geometry.PointCloud) -> None:
         st.success("已将当前基础操作加入导出流程。")
 
 
+def _render_statistics_module(source_current: o3d.geometry.PointCloud) -> None:
+    st.markdown("### 点云统计")
+    st.caption("计算当前点云坐标的均值、方差和标准差，不修改当前点云。")
+    st.info(
+        "算法流程：对当前点云的 X、Y、Z 三列坐标分别计算均值、样本方差和样本标准差。\n\n"
+        "这里按照你给的示例，使用 `ddof=1`，也就是按样本统计量计算。"
+        "如果点数太少，比如只有 1 个点，就无法计算样本方差和样本标准差。"
+    )
+
+    if st.button("计算点云统计量", use_container_width=True):
+        try:
+            result = run_point_cloud_statistics(source_current, ddof=1)
+        except ValueError as exc:
+            st.error(f"点云统计量计算失败: {exc}")
+        else:
+            st.session_state.point_cloud_statistics_mean = result.mean
+            st.session_state.point_cloud_statistics_variance = result.variance
+            st.session_state.point_cloud_statistics_standard_deviation = result.standard_deviation
+            st.session_state.point_cloud_statistics_point_count = result.point_count
+            st.session_state.point_cloud_statistics_ddof = result.ddof
+            st.success(
+                "点云统计量计算完成: "
+                f"均值=({result.mean[0]:.9f}, {result.mean[1]:.9f}, {result.mean[2]:.9f})"
+            )
+
+    mean = st.session_state.point_cloud_statistics_mean
+    variance = st.session_state.point_cloud_statistics_variance
+    standard_deviation = st.session_state.point_cloud_statistics_standard_deviation
+    point_count_used = st.session_state.point_cloud_statistics_point_count
+    ddof = st.session_state.point_cloud_statistics_ddof
+
+    if (
+        mean is None
+        or variance is None
+        or standard_deviation is None
+        or point_count_used is None
+        or ddof is None
+    ):
+        return
+
+    st.plotly_chart(
+        build_point_cloud_figure(
+            source_current,
+            "点云统计参考可视化",
+        ),
+        use_container_width=True,
+    )
+
+    mean = np.asarray(mean, dtype=np.float64)
+    variance = np.asarray(variance, dtype=np.float64)
+    standard_deviation = np.asarray(standard_deviation, dtype=np.float64)
+
+    st.markdown("#### 均值")
+    c1, c2, c3 = st.columns(3)
+    c1.metric("均值 X", f"{mean[0]:.9f}")
+    c2.metric("均值 Y", f"{mean[1]:.9f}")
+    c3.metric("均值 Z", f"{mean[2]:.9f}")
+
+    st.markdown("#### 方差")
+    c4, c5, c6 = st.columns(3)
+    c4.metric("方差 X", f"{variance[0]:.9f}")
+    c5.metric("方差 Y", f"{variance[1]:.9f}")
+    c6.metric("方差 Z", f"{variance[2]:.9f}")
+
+    st.markdown("#### 标准差")
+    c7, c8, c9, c10 = st.columns(4)
+    c7.metric("标准差 X", f"{standard_deviation[0]:.9f}")
+    c8.metric("标准差 Y", f"{standard_deviation[1]:.9f}")
+    c9.metric("标准差 Z", f"{standard_deviation[2]:.9f}")
+    c10.metric("点数", f"{int(point_count_used):,}")
+    st.caption(f"当前结果使用样本统计量计算，ddof={int(ddof)}。")
+
+    st.caption("这个基础操作不会修改当前点云；点击“应用”后，会把当前操作加入导出流程脚本。")
+    if st.button("应用当前统计操作到导出流程", use_container_width=True):
+        record_workflow_step(
+            category="source",
+            op="run_point_cloud_statistics",
+            title="计算点云统计量",
+            params={"ddof": int(ddof)},
+        )
+        st.success("已将当前基础操作加入导出流程。")
+
+
 def render_basic_tab() -> None:
     st.subheader("基础操作")
 
@@ -244,10 +328,14 @@ def render_basic_tab() -> None:
         st.info("请先加载源点云。")
         return
 
-    centroid_tab, demean_tab, bounds_tab = st.tabs(["点云质心", "点云去质心", "点云坐标最值"])
+    centroid_tab, demean_tab, bounds_tab, statistics_tab = st.tabs(
+        ["点云质心", "点云去质心", "点云坐标最值", "点云统计"]
+    )
     with centroid_tab:
         _render_centroid_module(source_current)
     with demean_tab:
         _render_demean_module(source_current)
     with bounds_tab:
         _render_bounds_module(source_current)
+    with statistics_tab:
+        _render_statistics_module(source_current)

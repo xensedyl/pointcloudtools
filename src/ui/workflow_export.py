@@ -144,6 +144,7 @@ def _required_source_imports(step: dict[str, Any]) -> set[str]:
         "run_point_cloud_centroid",
         "run_point_cloud_demean",
         "run_point_cloud_bounds",
+        "run_point_cloud_statistics",
         "run_normal_estimation",
         "run_bounding_boxes",
         "run_fpfh_feature",
@@ -527,6 +528,12 @@ def _emit_source_step(step: dict[str, Any]) -> list[str]:
         lines.append("    current = _demean_result.demeaned_cloud")
     elif op == "run_point_cloud_bounds":
         lines.append("    _bounds_result = run_point_cloud_bounds(current)")
+    elif op == "run_point_cloud_statistics":
+        lines.append(
+            "    _statistics_result = run_point_cloud_statistics("
+            "current, "
+            f"ddof={_literal(params.get('ddof', 1))})"
+        )
     elif op == "run_normal_estimation":
         normal_lines = [
             "    _normal_result = run_normal_estimation(",

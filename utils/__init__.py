@@ -4,9 +4,11 @@ from .basic_ops import (
     PointCloudBoundsResult,
     PointCloudCentroidResult,
     PointCloudDemeanResult,
+    PointCloudStatisticsResult,
     run_point_cloud_bounds,
     run_point_cloud_centroid,
     run_point_cloud_demean,
+    run_point_cloud_statistics,
 )
 from .io_utils import (
     SUPPORTED_EXTENSIONS,
@@ -122,6 +124,7 @@ __all__ = [
     "PointCloudCentroidResult",
     "PointCloudDemeanResult",
     "PointCloudBoundsResult",
+    "PointCloudStatisticsResult",
     "CoarseRegistrationResult",
     "BoundingBoxResult",
     "Circle3DFitResult",
@@ -180,6 +183,7 @@ __all__ = [
     "run_point_cloud_bounds",
     "run_point_cloud_demean",
     "run_point_cloud_centroid",
+    "run_point_cloud_statistics",
     "run_circle3d_indirect_adjustment",
     "run_circle3d_least_squares",
     "run_circle3d_nonlinear_least_squares",

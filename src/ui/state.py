@@ -39,6 +39,11 @@ def init_state() -> None:
         "point_cloud_bounds_max": None,
         "point_cloud_bounds_extent": None,
         "point_cloud_bounds_point_count": None,
+        "point_cloud_statistics_mean": None,
+        "point_cloud_statistics_variance": None,
+        "point_cloud_statistics_standard_deviation": None,
+        "point_cloud_statistics_point_count": None,
+        "point_cloud_statistics_ddof": None,
         "source_clustered": None,
         "source_cluster_labels": None,
         "cluster_last_method": None,
@@ -240,6 +245,11 @@ def clear_analysis_state() -> None:
     st.session_state.point_cloud_bounds_max = None
     st.session_state.point_cloud_bounds_extent = None
     st.session_state.point_cloud_bounds_point_count = None
+    st.session_state.point_cloud_statistics_mean = None
+    st.session_state.point_cloud_statistics_variance = None
+    st.session_state.point_cloud_statistics_standard_deviation = None
+    st.session_state.point_cloud_statistics_point_count = None
+    st.session_state.point_cloud_statistics_ddof = None
     st.session_state.source_cluster_labels = None
     st.session_state.cluster_last_method = None
     st.session_state.cluster_last_params = None
