@@ -25,6 +25,10 @@ from .config import UI_FLOAT_FORMAT
 from .state import clear_analysis_state, record_workflow_step
 
 
+def _state_or_default(key: str, default):
+    return st.session_state[key] if key in st.session_state else default
+
+
 def _registration_scale(source_current, target_cloud) -> tuple[float, float, float]:
     source_points = np.asarray(source_current.points)
     target_points = np.asarray(target_cloud.points)
@@ -87,7 +91,7 @@ def _render_coarse_registration_module(source_current, target_cloud, suggested_v
             "PCA 结果评估距离阈值",
             min_value=0.00000001,
             max_value=1000.0,
-            value=float(st.session_state.get("pca_max_corr", suggested_voxel * 2.5)),
+            value=float(_state_or_default("pca_max_corr", suggested_voxel * 2.5)),
             step=0.0001,
             format=UI_FLOAT_FORMAT,
             key="pca_max_corr",
@@ -100,7 +104,7 @@ def _render_coarse_registration_module(source_current, target_cloud, suggested_v
             "体素尺寸",
             min_value=0.00000001,
             max_value=1000.0,
-            value=float(st.session_state.get("coarse_voxel_size", suggested_voxel)),
+            value=float(_state_or_default("coarse_voxel_size", suggested_voxel)),
             step=0.0001,
             format=UI_FLOAT_FORMAT,
             key="coarse_voxel_size",
@@ -147,7 +151,7 @@ def _render_coarse_registration_module(source_current, target_cloud, suggested_v
         max_iteration = 0
         confidence = 0.999
 
-    if st.button("运行粗配准", use_container_width=True, key="btn_run_coarse_registration"):
+    if st.button("运行粗配准", width="stretch", key="btn_run_coarse_registration"):
         try:
             if method == "pca":
                 coarse_result = run_pca_coarse_registration(
@@ -210,7 +214,7 @@ def _render_coarse_registration_module(source_current, target_cloud, suggested_v
                 target_cloud,
                 "粗配准后（Coarse Source vs Target）",
             ),
-            use_container_width=True,
+            width="stretch",
         )
         show_correspondences = st.checkbox(
             "显示粗配准匹配点对连线",
@@ -236,7 +240,7 @@ def _render_coarse_registration_module(source_current, target_cloud, suggested_v
                     "粗配准匹配点对连线",
                     max_correspondences=max_correspondences,
                 ),
-                use_container_width=True,
+                width="stretch",
             )
         st.info(
             "配准精度评价：fitness 表示阈值内对应点比例，inlier_rmse 是阈值内内点的均方根误差；"
@@ -254,7 +258,7 @@ def _render_coarse_registration_module(source_current, target_cloud, suggested_v
             ),
             language="text",
         )
-        if st.button("应用粗配准结果到当前点云", use_container_width=True, key="btn_apply_coarse_registration"):
+        if st.button("应用粗配准结果到当前点云", width="stretch", key="btn_apply_coarse_registration"):
             _apply_registered_cloud_to_current(
                 cloud=coarse_result.transformed_source,
                 op=str(st.session_state.get("coarse_registration_op", "run_global_registration")),
@@ -335,7 +339,7 @@ def _render_fine_registration_module(source_current, target_cloud, suggested_cor
         "最大对应点距离",
         min_value=0.00000001,
         max_value=1000.0,
-        value=float(st.session_state.get("icp_max_corr", suggested_corr)),
+        value=float(_state_or_default("icp_max_corr", suggested_corr)),
         step=0.0001,
         format=UI_FLOAT_FORMAT,
         key="icp_max_corr",
@@ -448,7 +452,7 @@ def _render_fine_registration_module(source_current, target_cloud, suggested_cor
         use_centroid_init = st.checkbox("使用质心平移作为精配准初值", value=False)
 
     current_method_label = method_result_labels.get(str(method), str(method))
-    if st.button(method_run_labels.get(str(method), "运行精配准"), use_container_width=True, key="btn_run_icp_registration"):
+    if st.button(method_run_labels.get(str(method), "运行精配准"), width="stretch", key="btn_run_icp_registration"):
         initial_transform: np.ndarray | None = None
         initial_mode = "identity"
         if use_centroid_init:
@@ -597,7 +601,7 @@ def _render_fine_registration_module(source_current, target_cloud, suggested_cor
                 target_cloud,
                 f"{st.session_state.get('registration_title', '精配准结果')}（Transformed Source vs Target）",
             ),
-            use_container_width=True,
+            width="stretch",
         )
         show_correspondences = st.checkbox(
             "显示精配准匹配点对连线",
@@ -623,7 +627,7 @@ def _render_fine_registration_module(source_current, target_cloud, suggested_cor
                     "精配准匹配点对连线",
                     max_correspondences=max_correspondences,
                 ),
-                use_container_width=True,
+                width="stretch",
             )
         st.info(
             "配准精度评价：fitness 表示阈值内对应点比例，inlier_rmse 是阈值内内点的均方根误差；"
@@ -639,7 +643,7 @@ def _render_fine_registration_module(source_current, target_cloud, suggested_cor
             formatter={"float_kind": lambda x: f"{x: .6f}"},
         )
         st.code(matrix_text, language="text")
-        if st.button("应用精配准结果到当前点云", use_container_width=True, key="btn_apply_icp_registration"):
+        if st.button("应用精配准结果到当前点云", width="stretch", key="btn_apply_icp_registration"):
             _apply_registered_cloud_to_current(
                 cloud=registered_source,
                 op=str(st.session_state.get("registration_op", "run_icp_registration")),
@@ -663,12 +667,10 @@ def render_registration_tab() -> None:
 
     st.plotly_chart(
         build_registration_figure(source_current, target_cloud, "配准前（Source vs Target）"),
-        use_container_width=True,
+        width="stretch",
     )
 
     scene_scale, suggested_voxel, suggested_corr = _registration_scale(source_current, target_cloud)
-    st.session_state.setdefault("coarse_voxel_size", float(suggested_voxel))
-    st.session_state.setdefault("icp_max_corr", float(suggested_corr))
     st.caption(
         f"场景尺度估计: {scene_scale:.6f} | "
         f"建议 voxel≈{suggested_voxel:.6f}, ICP 距离≈{suggested_corr:.6f}"
