@@ -70,6 +70,28 @@ def _preprocess_for_global_registration(
     return downsampled, fpfh
 
 
+def _build_icp_loss(
+    loss: str,
+    scale: float,
+) -> o3d.pipelines.registration.RobustKernel:
+    if scale <= 0:
+        raise ValueError("loss_scale must be > 0")
+
+    if loss == "l2":
+        return o3d.pipelines.registration.L2Loss()
+    if loss == "l1":
+        return o3d.pipelines.registration.L1Loss()
+    if loss == "huber":
+        return o3d.pipelines.registration.HuberLoss(scale)
+    if loss == "cauchy":
+        return o3d.pipelines.registration.CauchyLoss(scale)
+    if loss == "gm":
+        return o3d.pipelines.registration.GMLoss(scale)
+    if loss == "tukey":
+        return o3d.pipelines.registration.TukeyLoss(scale)
+    raise ValueError("loss must be one of: l2, l1, huber, cauchy, gm, tukey")
+
+
 # ---------------------------------------------------------------------------
 # Public API
 # ---------------------------------------------------------------------------
@@ -175,9 +197,11 @@ def run_icp_registration(
     source: o3d.geometry.PointCloud,
     target: o3d.geometry.PointCloud,
     max_correspondence_distance: float,
-    method: Literal["point_to_point", "point_to_plane"],
+    method: Literal["point_to_point", "point_to_plane", "robust_point_to_plane"],
     max_iteration: int,
     initial_transform: np.ndarray | None = None,
+    loss: str = "l2",
+    loss_scale: float = 1.0,
 ) -> RegistrationResult:
     if source.is_empty():
         raise ValueError("Source point cloud is empty.")
@@ -188,17 +212,21 @@ def run_icp_registration(
         raise ValueError("max_correspondence_distance must be > 0")
     if max_iteration < 1:
         raise ValueError("max_iteration must be >= 1")
-    if method not in {"point_to_point", "point_to_plane"}:
-        raise ValueError("method must be 'point_to_point' or 'point_to_plane'")
+    if method not in {"point_to_point", "point_to_plane", "robust_point_to_plane"}:
+        raise ValueError("method must be 'point_to_point', 'point_to_plane', or 'robust_point_to_plane'")
 
     source_copy = clone_point_cloud(source)
     target_copy = clone_point_cloud(target)
 
-    if method == "point_to_plane":
+    if method in {"point_to_plane", "robust_point_to_plane"}:
         normal_radius = max_correspondence_distance * 2.0
         _estimate_normals_if_missing(source_copy, radius=normal_radius)
         _estimate_normals_if_missing(target_copy, radius=normal_radius)
-        estimation = o3d.pipelines.registration.TransformationEstimationPointToPlane()
+        if method == "robust_point_to_plane":
+            robust_kernel = _build_icp_loss(str(loss), float(loss_scale))
+            estimation = o3d.pipelines.registration.TransformationEstimationPointToPlane(robust_kernel)
+        else:
+            estimation = o3d.pipelines.registration.TransformationEstimationPointToPlane()
     else:
         estimation = o3d.pipelines.registration.TransformationEstimationPointToPoint()
 

@@ -27,7 +27,7 @@ from utils.io_utils import load_point_cloud_from_upload, point_cloud_to_bytes
 from utils.io_utils import point_clouds_to_zip_bytes
 from src.ui.workflow_export import build_workflow_script
 from src.ui.tabs_export import _sanitize_export_filename, _sanitize_export_stem
-from utils.registration_ops import run_fast_global_registration
+from utils.registration_ops import run_fast_global_registration, run_icp_registration
 from utils.fitting_ops import (
     run_circle3d_indirect_adjustment,
     run_circle3d_least_squares,
@@ -294,6 +294,25 @@ def test_fast_global_registration_rejects_invalid_parameters() -> None:
         raise AssertionError("Expected ValueError for invalid voxel_size.")
 
 
+def test_robust_icp_rejects_invalid_loss_scale() -> None:
+    cloud = _build_planar_cloud(grid_size=3, z_value=0.0)
+
+    try:
+        run_icp_registration(
+            source=cloud,
+            target=cloud,
+            max_correspondence_distance=0.1,
+            method="robust_point_to_plane",
+            max_iteration=1,
+            loss="huber",
+            loss_scale=0.0,
+        )
+    except ValueError as exc:
+        assert "loss_scale" in str(exc)
+    else:
+        raise AssertionError("Expected ValueError for invalid robust loss scale.")
+
+
 def test_build_workflow_script_supports_selected_region_growing_regions() -> None:
     script = build_workflow_script(
         [
@@ -472,9 +491,11 @@ def test_build_workflow_script_supports_applied_icp_registration() -> None:
                 "title": "ICP 精配准（应用到当前点云）",
                 "params": {
                     "max_correspondence_distance": 0.1,
-                    "method": "point_to_point",
+                    "method": "robust_point_to_plane",
                     "max_iteration": 30,
                     "initial_transform": "centroid",
+                    "loss": "huber",
+                    "loss_scale": 0.25,
                     "apply_to_current": True,
                 },
             }
@@ -484,6 +505,9 @@ def test_build_workflow_script_supports_applied_icp_registration() -> None:
     assert "from utils import (" in script
     assert "    run_icp_registration," in script
     assert "run_icp_registration(" in script
+    assert 'method="robust_point_to_plane"' in script
+    assert 'loss="huber"' in script
+    assert "loss_scale=0.25" in script
     assert "current = registration_result.transformed_source" in script
     assert "_initial_transform[:3, 3] = _target_center - _source_center" in script
     assert "pcutils." not in script

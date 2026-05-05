@@ -805,6 +805,8 @@ def _emit_registration_step(step: dict[str, Any]) -> list[str]:
                 f"        method={_literal(params.get('method'))},",
                 f"        max_iteration={_literal(params.get('max_iteration'))},",
                 "        initial_transform=_initial_transform,",
+                f"        loss={_literal(params.get('loss', 'l2'))},",
+                f"        loss_scale={_literal(params.get('loss_scale', 1.0))},",
                 "    )",
             ]
         )

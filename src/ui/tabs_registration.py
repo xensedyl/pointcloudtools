@@ -197,7 +197,12 @@ def _render_fine_registration_module(source_current, target_cloud, suggested_cor
 
     method = st.selectbox(
         "ICP 方法",
-        options=["point_to_point", "point_to_plane"],
+        options=["point_to_point", "point_to_plane", "robust_point_to_plane"],
+        format_func=lambda x: {
+            "point_to_point": "点到点 ICP",
+            "point_to_plane": "点到面 ICP",
+            "robust_point_to_plane": "鲁棒损失点到面 ICP",
+        }.get(str(x), str(x)),
         key="icp_method",
     )
     max_corr = st.number_input(
@@ -216,6 +221,37 @@ def _render_fine_registration_module(source_current, target_cloud, suggested_cor
         value=1000,
         key="icp_max_iter",
     )
+    if method == "robust_point_to_plane":
+        loss_labels = {
+            "l2": "L2Loss",
+            "l1": "L1Loss",
+            "huber": "HuberLoss",
+            "cauchy": "CauchyLoss",
+            "gm": "GMLoss",
+            "tukey": "TukeyLoss",
+        }
+        loss = st.selectbox(
+            "鲁棒损失函数",
+            options=list(loss_labels.keys()),
+            format_func=lambda x: loss_labels.get(str(x), str(x)),
+            key="icp_robust_loss",
+        )
+        loss_scale = st.number_input(
+            "鲁棒损失尺度",
+            min_value=0.00000001,
+            max_value=1000000.0,
+            value=1.0,
+            step=0.01,
+            format=UI_FLOAT_FORMAT,
+            key="icp_robust_loss_scale",
+        )
+        st.caption(
+            "鲁棒损失会降低离群对应点对优化的影响。L2Loss 等价于普通最小二乘；"
+            "Huber/Cauchy/GM/Tukey 对异常对应点更稳，尺度越小，对大残差抑制越强。"
+        )
+    else:
+        loss = "l2"
+        loss_scale = 1.0
     use_centroid_init = st.checkbox("使用质心平移作为 ICP 初值", value=True)
 
     if st.button("运行 ICP 精配准", use_container_width=True, key="btn_run_icp_registration"):
@@ -237,6 +273,8 @@ def _render_fine_registration_module(source_current, target_cloud, suggested_cor
                 method=method,
                 max_iteration=int(max_iter),
                 initial_transform=initial_transform,
+                loss=str(loss),
+                loss_scale=float(loss_scale),
             )
         except ValueError as exc:
             st.error(f"ICP 配准失败: {exc}")
@@ -249,6 +287,8 @@ def _render_fine_registration_module(source_current, target_cloud, suggested_cor
             "method": str(method),
             "max_iteration": int(max_iter),
             "initial_transform": initial_mode,
+            "loss": str(loss),
+            "loss_scale": float(loss_scale),
         }
         st.success(f"ICP 完成: fitness={result.fitness:.4f}, inlier_rmse={result.inlier_rmse:.6f}")
         if result.fitness < 1e-4:
