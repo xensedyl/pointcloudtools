@@ -132,7 +132,11 @@ def init_state() -> None:
         "target_cloud": None,
         "target_mesh": None,
         "coarse_registration_result": None,
+        "coarse_registration_op": None,
+        "coarse_registration_title": None,
+        "coarse_registration_params": None,
         "registration_result": None,
+        "icp_registration_params": None,
         "registered_source": None,
         "cluster_count": 0,
         "workflow_steps": [],
@@ -319,7 +323,11 @@ def clear_analysis_state() -> None:
 
 def clear_registration_state() -> None:
     st.session_state.coarse_registration_result = None
+    st.session_state.coarse_registration_op = None
+    st.session_state.coarse_registration_title = None
+    st.session_state.coarse_registration_params = None
     st.session_state.registration_result = None
+    st.session_state.icp_registration_params = None
     st.session_state.registered_source = None
     clear_registration_workflow_steps()
 

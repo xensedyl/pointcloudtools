@@ -40,6 +40,7 @@ from .feature_ops import (
 from .registration_ops import (
     CoarseRegistrationResult,
     RegistrationResult,
+    run_fast_global_registration,
     run_global_registration,
     run_icp_registration,
 )
@@ -156,6 +157,7 @@ __all__ = [
     "run_circle3d_ransac",
     "run_euclidean_clustering",
     "run_fast_euclidean_clustering",
+    "run_fast_global_registration",
     "run_kmeans_clustering",
     "run_region_growing_segmentation",
     "run_convex_hull",

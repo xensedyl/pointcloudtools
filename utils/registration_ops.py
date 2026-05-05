@@ -131,6 +131,46 @@ def run_global_registration(
     )
 
 
+def run_fast_global_registration(
+    source: o3d.geometry.PointCloud,
+    target: o3d.geometry.PointCloud,
+    voxel_size: float,
+    distance_factor: float = 0.5,
+) -> CoarseRegistrationResult:
+    if source.is_empty():
+        raise ValueError("Source point cloud is empty.")
+    if target.is_empty():
+        raise ValueError("Target point cloud is empty.")
+    if voxel_size <= 0:
+        raise ValueError("voxel_size must be > 0")
+    if distance_factor <= 0:
+        raise ValueError("distance_factor must be > 0")
+
+    source_down, source_fpfh = _preprocess_for_global_registration(source, voxel_size)
+    target_down, target_fpfh = _preprocess_for_global_registration(target, voxel_size)
+    distance_threshold = voxel_size * distance_factor
+
+    result = o3d.pipelines.registration.registration_fgr_based_on_feature_matching(
+        source_down,
+        target_down,
+        source_fpfh,
+        target_fpfh,
+        o3d.pipelines.registration.FastGlobalRegistrationOption(
+            maximum_correspondence_distance=distance_threshold
+        ),
+    )
+
+    transformed_source = clone_point_cloud(source)
+    transformed_source.transform(result.transformation)
+
+    return CoarseRegistrationResult(
+        transformation=np.asarray(result.transformation),
+        fitness=float(result.fitness),
+        inlier_rmse=float(result.inlier_rmse),
+        transformed_source=transformed_source,
+    )
+
+
 def run_icp_registration(
     source: o3d.geometry.PointCloud,
     target: o3d.geometry.PointCloud,

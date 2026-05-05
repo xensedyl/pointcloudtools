@@ -27,6 +27,7 @@ from utils.io_utils import load_point_cloud_from_upload, point_cloud_to_bytes
 from utils.io_utils import point_clouds_to_zip_bytes
 from src.ui.workflow_export import build_workflow_script
 from src.ui.tabs_export import _sanitize_export_filename, _sanitize_export_stem
+from utils.registration_ops import run_fast_global_registration
 from utils.fitting_ops import (
     run_circle3d_indirect_adjustment,
     run_circle3d_least_squares,
@@ -277,6 +278,22 @@ def test_point_clouds_to_zip_bytes_exports_multiple_files() -> None:
     assert ply_names == ["cluster_a.ply", "cluster_b.ply"]
 
 
+def test_fast_global_registration_rejects_invalid_parameters() -> None:
+    cloud = _build_planar_cloud(grid_size=3, z_value=0.0)
+
+    try:
+        run_fast_global_registration(
+            source=cloud,
+            target=cloud,
+            voxel_size=0.0,
+            distance_factor=0.5,
+        )
+    except ValueError as exc:
+        assert "voxel_size" in str(exc)
+    else:
+        raise AssertionError("Expected ValueError for invalid voxel_size.")
+
+
 def test_build_workflow_script_supports_selected_region_growing_regions() -> None:
     script = build_workflow_script(
         [
@@ -417,6 +434,58 @@ def test_build_workflow_script_supports_multi_line_segmentation() -> None:
     assert "_valid_line_indices" in script
     assert "current = current.select_by_index(_selected_indices.tolist())" in script
     assert "    run_multi_plane_segmentation," not in script
+    assert "pcutils." not in script
+
+
+def test_build_workflow_script_supports_fast_global_registration() -> None:
+    script = build_workflow_script(
+        [
+            {
+                "category": "registration",
+                "op": "run_fast_global_registration",
+                "title": "快速全局配准",
+                "params": {
+                    "voxel_size": 0.05,
+                    "distance_factor": 0.5,
+                    "apply_to_current": True,
+                },
+            }
+        ]
+    )
+
+    assert "from utils import (" in script
+    assert "    run_fast_global_registration," in script
+    assert "run_fast_global_registration(" in script
+    assert "voxel_size=0.05" in script
+    assert "distance_factor=0.5" in script
+    assert "current = _coarse_result.transformed_source" in script
+    assert "    run_global_registration," not in script
+    assert "pcutils." not in script
+
+
+def test_build_workflow_script_supports_applied_icp_registration() -> None:
+    script = build_workflow_script(
+        [
+            {
+                "category": "registration",
+                "op": "run_icp_registration",
+                "title": "ICP 精配准（应用到当前点云）",
+                "params": {
+                    "max_correspondence_distance": 0.1,
+                    "method": "point_to_point",
+                    "max_iteration": 30,
+                    "initial_transform": "centroid",
+                    "apply_to_current": True,
+                },
+            }
+        ]
+    )
+
+    assert "from utils import (" in script
+    assert "    run_icp_registration," in script
+    assert "run_icp_registration(" in script
+    assert "current = registration_result.transformed_source" in script
+    assert "_initial_transform[:3, 3] = _target_center - _source_center" in script
     assert "pcutils." not in script
 
 

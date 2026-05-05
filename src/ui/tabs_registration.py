@@ -4,31 +4,19 @@ from __future__ import annotations
 import numpy as np
 import streamlit as st
 
-from utils import build_registration_figure, run_global_registration, run_icp_registration
+from utils import (
+    build_registration_figure,
+    clone_point_cloud,
+    run_fast_global_registration,
+    run_global_registration,
+    run_icp_registration,
+)
 
 from .config import UI_FLOAT_FORMAT
-from .state import record_workflow_step
+from .state import clear_analysis_state, record_workflow_step
 
 
-def render_registration_tab() -> None:
-    st.subheader("配准（粗配准 + ICP 精配准）")
-
-    source_current = st.session_state.source_current
-    target_cloud = st.session_state.target_cloud
-
-    if source_current is None:
-        st.info("请先加载源点云。")
-        return
-
-    if target_cloud is None:
-        st.info("请先加载目标点云，再执行配准。")
-        return
-
-    st.plotly_chart(
-        build_registration_figure(source_current, target_cloud, "配准前（Source vs Target）"),
-        use_container_width=True,
-    )
-
+def _registration_scale(source_current, target_cloud) -> tuple[float, float, float]:
     source_points = np.asarray(source_current.points)
     target_points = np.asarray(target_cloud.points)
     source_diag = float(np.linalg.norm(source_points.max(axis=0) - source_points.min(axis=0)))
@@ -36,149 +24,142 @@ def render_registration_tab() -> None:
     scene_scale = max(source_diag, target_diag, 1e-6)
     suggested_voxel = max(0.001, scene_scale * 0.02)
     suggested_corr = max(0.001, scene_scale * 0.05)
+    return scene_scale, suggested_voxel, suggested_corr
 
-    if "coarse_voxel_size" not in st.session_state:
-        st.session_state.coarse_voxel_size = float(suggested_voxel)
-    if "icp_max_corr" not in st.session_state:
-        st.session_state.icp_max_corr = float(suggested_corr)
 
-    st.caption(
-        f"场景尺度估计: {scene_scale:.6f} | "
-        f"建议 voxel≈{suggested_voxel:.6f}, ICP 距离≈{suggested_corr:.6f}"
+def _apply_registered_cloud_to_current(
+    *,
+    cloud,
+    op: str,
+    title: str,
+    params: dict[str, float | int | str | bool],
+    success_message: str,
+) -> None:
+    st.session_state.source_current = clone_point_cloud(cloud)
+    clear_analysis_state()
+    st.session_state.coarse_registration_result = None
+    st.session_state.registration_result = None
+    st.session_state.registered_source = None
+    record_workflow_step(
+        category="registration",
+        op=op,
+        title=title,
+        params={**params, "apply_to_current": True},
+    )
+    st.success(success_message)
+    st.rerun()
+
+
+def _render_coarse_registration_module(source_current, target_cloud, suggested_voxel: float) -> None:
+    st.info(
+        "粗配准用于给两片点云求一个较大的初始位姿。RANSAC 全局配准更稳但通常更慢；"
+        "快速全局配准 FGR 使用 FPFH 特征做快速优化，速度通常更快，但对特征质量和参数更敏感。"
     )
 
-    st.markdown("#### 1) 粗配准（FPFH + RANSAC）")
+    method_labels = {
+        "ransac": "FPFH + RANSAC 全局配准",
+        "fgr": "快速全局配准（Fast Global Registration）",
+    }
+    method = st.selectbox(
+        "粗配准方法",
+        options=list(method_labels.keys()),
+        format_func=lambda x: method_labels.get(str(x), str(x)),
+        key="coarse_registration_method",
+    )
+
     coarse_voxel = st.number_input(
-        "粗配准体素尺寸",
+        "体素尺寸",
         min_value=0.00000001,
         max_value=1000.0,
-        value=float(st.session_state.coarse_voxel_size),
+        value=float(st.session_state.get("coarse_voxel_size", suggested_voxel)),
         step=0.0001,
         format=UI_FLOAT_FORMAT,
         key="coarse_voxel_size",
     )
-    coarse_distance_factor = st.number_input(
+    st.caption("体素尺寸：用于下采样、法线估计半径和 FPFH 特征半径。一般点云尺度越大，该值也应越大。")
+
+    default_factor = 1.5 if method == "ransac" else 0.5
+    distance_factor = st.number_input(
         "距离阈值倍率",
         min_value=0.01,
         max_value=1000.0,
-        value=1.5,
+        value=default_factor,
         step=0.001,
         format=UI_FLOAT_FORMAT,
+        key=f"coarse_{method}_distance_factor",
     )
-    coarse_ransac_n = st.number_input("RANSAC 点数", min_value=3, max_value=64, value=4)
-    coarse_iterations = st.number_input(
-        "RANSAC 最大迭代",
-        min_value=1000,
-        max_value=1000000000,
-        value=200000,
-        step=1000,
-    )
-    coarse_confidence = st.number_input(
-        "RANSAC 置信度",
-        min_value=0.000001,
-        max_value=1.0,
-        value=0.999,
-        step=0.0001,
-        format=UI_FLOAT_FORMAT,
+    st.caption(
+        "实际最大对应距离 = 体素尺寸 × 距离阈值倍率。FGR 示例中 distance_threshold=0.5，"
+        "这里等价于体素尺寸为 1 时倍率为 0.5。"
     )
 
-    if st.button("运行粗配准", use_container_width=True):
+    if method == "ransac":
+        ransac_n = st.number_input("RANSAC 点数", min_value=3, max_value=64, value=4, key="coarse_ransac_n")
+        max_iteration = st.number_input(
+            "RANSAC 最大迭代",
+            min_value=1000,
+            max_value=1000000000,
+            value=200000,
+            step=1000,
+            key="coarse_ransac_iterations",
+        )
+        confidence = st.number_input(
+            "RANSAC 置信度",
+            min_value=0.000001,
+            max_value=1.0,
+            value=0.999,
+            step=0.0001,
+            format=UI_FLOAT_FORMAT,
+            key="coarse_ransac_confidence",
+        )
+    else:
+        ransac_n = 4
+        max_iteration = 0
+        confidence = 0.999
+
+    if st.button("运行粗配准", use_container_width=True, key="btn_run_coarse_registration"):
         try:
-            coarse_result = run_global_registration(
-                source=source_current,
-                target=target_cloud,
-                voxel_size=float(coarse_voxel),
-                distance_factor=float(coarse_distance_factor),
-                ransac_n=int(coarse_ransac_n),
-                max_iteration=int(coarse_iterations),
-                confidence=float(coarse_confidence),
-            )
+            if method == "fgr":
+                coarse_result = run_fast_global_registration(
+                    source=source_current,
+                    target=target_cloud,
+                    voxel_size=float(coarse_voxel),
+                    distance_factor=float(distance_factor),
+                )
+                workflow_op = "run_fast_global_registration"
+                workflow_params = {
+                    "voxel_size": float(coarse_voxel),
+                    "distance_factor": float(distance_factor),
+                }
+            else:
+                coarse_result = run_global_registration(
+                    source=source_current,
+                    target=target_cloud,
+                    voxel_size=float(coarse_voxel),
+                    distance_factor=float(distance_factor),
+                    ransac_n=int(ransac_n),
+                    max_iteration=int(max_iteration),
+                    confidence=float(confidence),
+                )
+                workflow_op = "run_global_registration"
+                workflow_params = {
+                    "voxel_size": float(coarse_voxel),
+                    "distance_factor": float(distance_factor),
+                    "ransac_n": int(ransac_n),
+                    "max_iteration": int(max_iteration),
+                    "confidence": float(confidence),
+                }
         except ValueError as exc:
             st.error(f"粗配准失败: {exc}")
         else:
             st.session_state.coarse_registration_result = coarse_result
-            record_workflow_step(
-                category="registration",
-                op="run_global_registration",
-                title="粗配准",
-                params={
-                    "voxel_size": float(coarse_voxel),
-                    "distance_factor": float(coarse_distance_factor),
-                    "ransac_n": int(coarse_ransac_n),
-                    "max_iteration": int(coarse_iterations),
-                    "confidence": float(coarse_confidence),
-                },
-            )
+            st.session_state.coarse_registration_op = workflow_op
+            st.session_state.coarse_registration_title = f"粗配准（{method_labels.get(str(method), str(method))}）"
+            st.session_state.coarse_registration_params = workflow_params
             st.success(
                 f"粗配准完成: fitness={coarse_result.fitness:.4f}, "
                 f"inlier_rmse={coarse_result.inlier_rmse:.6f}"
             )
-
-    if st.button("运行完整配准（粗配准 + ICP）", use_container_width=True):
-        try:
-            coarse_result = run_global_registration(
-                source=source_current,
-                target=target_cloud,
-                voxel_size=float(coarse_voxel),
-                distance_factor=float(coarse_distance_factor),
-                ransac_n=int(coarse_ransac_n),
-                max_iteration=int(coarse_iterations),
-                confidence=float(coarse_confidence),
-            )
-        except ValueError as exc:
-            st.error(f"完整配准失败（粗配准阶段）: {exc}")
-        else:
-            st.session_state.coarse_registration_result = coarse_result
-            st.success(
-                f"粗配准完成: fitness={coarse_result.fitness:.4f}, "
-                f"inlier_rmse={coarse_result.inlier_rmse:.6f}"
-            )
-
-            icp_method = st.session_state.get("icp_method", "point_to_point")
-            icp_iter = int(st.session_state.get("icp_max_iter", 100))
-            icp_corr = float(st.session_state.get("icp_max_corr", suggested_corr))
-
-            try:
-                icp_result = run_icp_registration(
-                    source=source_current,
-                    target=target_cloud,
-                    max_correspondence_distance=icp_corr,
-                    method=icp_method,
-                    max_iteration=icp_iter,
-                    initial_transform=coarse_result.transformation,
-                )
-            except ValueError as exc:
-                st.error(f"完整配准失败（ICP 阶段）: {exc}")
-            else:
-                st.session_state.registration_result = icp_result
-                st.session_state.registered_source = icp_result.transformed_source
-                record_workflow_step(
-                    category="registration",
-                    op="run_global_registration",
-                    title="粗配准",
-                    params={
-                        "voxel_size": float(coarse_voxel),
-                        "distance_factor": float(coarse_distance_factor),
-                        "ransac_n": int(coarse_ransac_n),
-                        "max_iteration": int(coarse_iterations),
-                        "confidence": float(coarse_confidence),
-                    },
-                )
-                record_workflow_step(
-                    category="registration",
-                    op="run_icp_registration",
-                    title="ICP 精配准（初值=粗配准）",
-                    params={
-                        "max_correspondence_distance": float(icp_corr),
-                        "method": str(icp_method),
-                        "max_iteration": int(icp_iter),
-                        "initial_transform": "coarse",
-                    },
-                )
-                st.success(
-                    f"完整配准完成: ICP fitness={icp_result.fitness:.4f}, "
-                    f"inlier_rmse={icp_result.inlier_rmse:.6f}"
-                )
 
     coarse_result = st.session_state.coarse_registration_result
     if coarse_result is not None:
@@ -190,6 +171,7 @@ def render_registration_tab() -> None:
             ),
             use_container_width=True,
         )
+        st.write("粗配准变换矩阵")
         st.code(
             np.array2string(
                 coarse_result.transformation,
@@ -197,8 +179,22 @@ def render_registration_tab() -> None:
             ),
             language="text",
         )
+        if st.button("应用粗配准结果到当前点云", use_container_width=True, key="btn_apply_coarse_registration"):
+            _apply_registered_cloud_to_current(
+                cloud=coarse_result.transformed_source,
+                op=str(st.session_state.get("coarse_registration_op", "run_global_registration")),
+                title=str(st.session_state.get("coarse_registration_title", "粗配准（应用到当前点云）")),
+                params=dict(st.session_state.get("coarse_registration_params", {})),
+                success_message="已将粗配准后的 Source 应用到当前点云。",
+            )
 
-    st.markdown("#### 2) ICP 精配准")
+
+def _render_fine_registration_module(source_current, target_cloud, suggested_corr: float) -> None:
+    st.info(
+        "精配准使用 ICP 在初始位姿附近做局部优化。这里不再自动使用粗配准结果作为 ICP 初值；"
+        "如果需要基于粗配准继续精配准，请先在粗配准模块中应用粗配准结果到当前点云，再运行 ICP。"
+    )
+
     method = st.selectbox(
         "ICP 方法",
         options=["point_to_point", "point_to_plane"],
@@ -208,7 +204,7 @@ def render_registration_tab() -> None:
         "最大对应点距离",
         min_value=0.00000001,
         max_value=1000.0,
-        value=float(st.session_state.icp_max_corr),
+        value=float(st.session_state.get("icp_max_corr", suggested_corr)),
         step=0.0001,
         format=UI_FLOAT_FORMAT,
         key="icp_max_corr",
@@ -220,18 +216,17 @@ def render_registration_tab() -> None:
         value=1000,
         key="icp_max_iter",
     )
-    use_coarse_as_init = st.checkbox("使用粗配准结果作为 ICP 初值", value=True)
-    use_centroid_init = st.checkbox("无粗配准时使用质心平移初值", value=True)
+    use_centroid_init = st.checkbox("使用质心平移作为 ICP 初值", value=True)
 
-    if st.button("运行 ICP 精配准", use_container_width=True):
+    if st.button("运行 ICP 精配准", use_container_width=True, key="btn_run_icp_registration"):
         initial_transform: np.ndarray | None = None
-        if use_coarse_as_init and coarse_result is not None:
-            initial_transform = coarse_result.transformation
-        elif use_centroid_init:
+        initial_mode = "identity"
+        if use_centroid_init:
             source_center = np.asarray(source_current.get_center(), dtype=float)
             target_center = np.asarray(target_cloud.get_center(), dtype=float)
             initial_transform = np.eye(4)
             initial_transform[:3, 3] = target_center - source_center
+            initial_mode = "centroid"
             st.info("已使用质心平移作为 ICP 初始位姿。")
 
         try:
@@ -249,34 +244,18 @@ def render_registration_tab() -> None:
 
         st.session_state.registration_result = result
         st.session_state.registered_source = result.transformed_source
-        initial_mode = "identity"
-        if use_coarse_as_init and coarse_result is not None:
-            initial_mode = "coarse"
-        elif use_centroid_init:
-            initial_mode = "centroid"
-        record_workflow_step(
-            category="registration",
-            op="run_icp_registration",
-            title="ICP 精配准",
-            params={
-                "max_correspondence_distance": float(max_corr),
-                "method": str(method),
-                "max_iteration": int(max_iter),
-                "initial_transform": initial_mode,
-            },
-        )
-        st.success(
-            f"ICP 完成: fitness={result.fitness:.4f}, inlier_rmse={result.inlier_rmse:.6f}"
-        )
+        st.session_state.icp_registration_params = {
+            "max_correspondence_distance": float(max_corr),
+            "method": str(method),
+            "max_iteration": int(max_iter),
+            "initial_transform": initial_mode,
+        }
+        st.success(f"ICP 完成: fitness={result.fitness:.4f}, inlier_rmse={result.inlier_rmse:.6f}")
         if result.fitness < 1e-4:
-            st.warning(
-                "ICP fitness 非常低，可能对应点不足。请增大“最大对应点距离”，"
-                "或先运行粗配准后再 ICP。"
-            )
+            st.warning("ICP fitness 非常低，可能对应点不足。请增大最大对应点距离，或先运行粗配准后再 ICP。")
 
     registration_result = st.session_state.registration_result
     registered_source = st.session_state.registered_source
-
     if registration_result is not None and registered_source is not None:
         st.plotly_chart(
             build_registration_figure(
@@ -286,10 +265,49 @@ def render_registration_tab() -> None:
             ),
             use_container_width=True,
         )
-
         st.write("ICP 变换矩阵")
         matrix_text = np.array2string(
             registration_result.transformation,
             formatter={"float_kind": lambda x: f"{x: .6f}"},
         )
         st.code(matrix_text, language="text")
+        if st.button("应用精配准结果到当前点云", use_container_width=True, key="btn_apply_icp_registration"):
+            _apply_registered_cloud_to_current(
+                cloud=registered_source,
+                op="run_icp_registration",
+                title="ICP 精配准（应用到当前点云）",
+                params=dict(st.session_state.get("icp_registration_params", {})),
+                success_message="已将精配准后的 Source 应用到当前点云。",
+            )
+
+
+def render_registration_tab() -> None:
+    st.subheader("点云配准")
+
+    source_current = st.session_state.source_current
+    target_cloud = st.session_state.target_cloud
+    if source_current is None:
+        st.info("请先加载源点云。")
+        return
+    if target_cloud is None:
+        st.info("请先加载目标点云，再执行配准。")
+        return
+
+    st.plotly_chart(
+        build_registration_figure(source_current, target_cloud, "配准前（Source vs Target）"),
+        use_container_width=True,
+    )
+
+    scene_scale, suggested_voxel, suggested_corr = _registration_scale(source_current, target_cloud)
+    st.session_state.setdefault("coarse_voxel_size", float(suggested_voxel))
+    st.session_state.setdefault("icp_max_corr", float(suggested_corr))
+    st.caption(
+        f"场景尺度估计: {scene_scale:.6f} | "
+        f"建议 voxel≈{suggested_voxel:.6f}, ICP 距离≈{suggested_corr:.6f}"
+    )
+
+    coarse_tab, fine_tab = st.tabs(["粗配准", "精配准"])
+    with coarse_tab:
+        _render_coarse_registration_module(source_current, target_cloud, suggested_voxel)
+    with fine_tab:
+        _render_fine_registration_module(source_current, target_cloud, suggested_corr)

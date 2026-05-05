@@ -197,7 +197,7 @@ def _required_source_imports(step: dict[str, Any]) -> set[str]:
 
 def _required_registration_imports(step: dict[str, Any]) -> set[str]:
     op = step.get("op")
-    if op in {"run_global_registration", "run_icp_registration"}:
+    if op in {"run_global_registration", "run_fast_global_registration", "run_icp_registration"}:
         return {op}
     return set()
 
@@ -752,6 +752,26 @@ def _emit_registration_step(step: dict[str, Any]) -> list[str]:
                 "    )",
             ]
         )
+        if params.get("apply_to_current"):
+            lines.append("    current = _coarse_result.transformed_source")
+    elif op == "run_fast_global_registration":
+        lines.extend(
+            [
+                "    if target_path is None:",
+                "        raise ValueError('Registration requires --target path.')",
+                "    _target = o3d.io.read_point_cloud(target_path)",
+                "    if _target.is_empty():",
+                "        raise ValueError(f'Target point cloud is empty: {target_path}')",
+                "    _coarse_result = run_fast_global_registration(",
+                "        source=current,",
+                "        target=_target,",
+                f"        voxel_size={_literal(params.get('voxel_size'))},",
+                f"        distance_factor={_literal(params.get('distance_factor'))},",
+                "    )",
+            ]
+        )
+        if params.get("apply_to_current"):
+            lines.append("    current = _coarse_result.transformed_source")
     elif op == "run_icp_registration":
         initial_mode = params.get("initial_transform")
         lines.extend(
@@ -788,6 +808,8 @@ def _emit_registration_step(step: dict[str, Any]) -> list[str]:
                 "    )",
             ]
         )
+        if params.get("apply_to_current"):
+            lines.append("    current = registration_result.transformed_source")
     return lines
 
 
