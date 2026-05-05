@@ -204,6 +204,7 @@ def _required_registration_imports(step: dict[str, Any]) -> set[str]:
         "run_icp_registration",
         "run_robust_icp_registration",
         "run_gicp_registration",
+        "run_corresponding_points_svd_registration",
     }:
         return {op}
     return set()
@@ -796,7 +797,12 @@ def _emit_registration_step(step: dict[str, Any]) -> list[str]:
         )
         if params.get("apply_to_current"):
             lines.append("    current = _coarse_result.transformed_source")
-    elif op in {"run_icp_registration", "run_robust_icp_registration", "run_gicp_registration"}:
+    elif op in {
+        "run_icp_registration",
+        "run_robust_icp_registration",
+        "run_gicp_registration",
+        "run_corresponding_points_svd_registration",
+    }:
         initial_mode = params.get("initial_transform")
         lines.extend(
             [
@@ -820,7 +826,17 @@ def _emit_registration_step(step: dict[str, Any]) -> list[str]:
             )
         else:
             lines.append("    _initial_transform = np.eye(4)")
-        if op == "run_gicp_registration":
+        if op == "run_corresponding_points_svd_registration":
+            lines.extend(
+                [
+                    "    registration_result = run_corresponding_points_svd_registration(",
+                    "        source=current,",
+                    "        target=_target,",
+                    f"        max_correspondence_distance={_literal(params.get('max_correspondence_distance'))},",
+                    "    )",
+                ]
+            )
+        elif op == "run_gicp_registration":
             lines.extend(
                 [
                     "    registration_result = run_gicp_registration(",

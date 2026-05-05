@@ -28,6 +28,7 @@ from utils.io_utils import point_clouds_to_zip_bytes
 from src.ui.workflow_export import build_workflow_script
 from src.ui.tabs_export import _sanitize_export_filename, _sanitize_export_stem
 from utils.registration_ops import (
+    run_corresponding_points_svd_registration,
     run_fast_global_registration,
     run_gicp_registration,
     run_icp_registration,
@@ -362,6 +363,58 @@ def test_gicp_rejects_invalid_parameters() -> None:
         raise AssertionError("Expected ValueError for invalid GICP distance threshold.")
 
 
+def test_corresponding_points_svd_registration_recovers_transform() -> None:
+    source_points = np.array(
+        [
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [0.0, 2.0, 0.0],
+            [0.0, 0.0, 3.0],
+            [1.0, 2.0, 3.0],
+        ],
+        dtype=float,
+    )
+    angle = np.deg2rad(30.0)
+    rotation = np.array(
+        [
+            [np.cos(angle), -np.sin(angle), 0.0],
+            [np.sin(angle), np.cos(angle), 0.0],
+            [0.0, 0.0, 1.0],
+        ],
+        dtype=float,
+    )
+    translation = np.array([0.5, -0.25, 0.75], dtype=float)
+    target_points = (rotation @ source_points.T).T + translation
+
+    result = run_corresponding_points_svd_registration(
+        source=_build_point_cloud(source_points),
+        target=_build_point_cloud(target_points),
+        max_correspondence_distance=0.01,
+    )
+
+    np.testing.assert_allclose(result.transformation[:3, :3], rotation, atol=1e-6)
+    np.testing.assert_allclose(result.transformation[:3, 3], translation, atol=1e-6)
+    assert result.fitness == 1.0
+    assert result.inlier_rmse < 1e-6
+    assert result.rmse < 1e-6
+
+
+def test_corresponding_points_svd_registration_rejects_mismatched_counts() -> None:
+    source = _build_point_cloud(np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]], dtype=float))
+    target = _build_point_cloud(np.array([[0.0, 0.0, 0.0]], dtype=float))
+
+    try:
+        run_corresponding_points_svd_registration(
+            source=source,
+            target=target,
+            max_correspondence_distance=0.1,
+        )
+    except ValueError as exc:
+        assert "same number" in str(exc)
+    else:
+        raise AssertionError("Expected ValueError for mismatched corresponding point counts.")
+
+
 def test_build_workflow_script_supports_selected_region_growing_regions() -> None:
     script = build_workflow_script(
         [
@@ -608,6 +661,30 @@ def test_build_workflow_script_supports_gicp_registration() -> None:
     assert "run_icp_registration(" not in script
     assert "max_iteration=35" in script
     assert "current = registration_result.transformed_source" in script
+    assert "pcutils." not in script
+
+
+def test_build_workflow_script_supports_corresponding_points_svd_registration() -> None:
+    script = build_workflow_script(
+        [
+            {
+                "category": "registration",
+                "op": "run_corresponding_points_svd_registration",
+                "title": "对应点集 SVD 配准（应用到当前点云）",
+                "params": {
+                    "max_correspondence_distance": 0.1,
+                    "apply_to_current": True,
+                },
+            }
+        ]
+    )
+
+    assert "from utils import (" in script
+    assert "    run_corresponding_points_svd_registration," in script
+    assert "run_corresponding_points_svd_registration(" in script
+    assert "max_correspondence_distance=0.1" in script
+    assert "current = registration_result.transformed_source" in script
+    assert "run_icp_registration(" not in script
     assert "pcutils." not in script
 
 

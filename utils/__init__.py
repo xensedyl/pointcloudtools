@@ -40,6 +40,7 @@ from .feature_ops import (
 from .registration_ops import (
     CoarseRegistrationResult,
     RegistrationResult,
+    run_corresponding_points_svd_registration,
     run_fast_global_registration,
     run_gicp_registration,
     run_global_registration,
@@ -159,6 +160,7 @@ __all__ = [
     "run_circle3d_nonlinear_least_squares",
     "run_circle3d_ransac",
     "run_euclidean_clustering",
+    "run_corresponding_points_svd_registration",
     "run_fast_euclidean_clustering",
     "run_fast_global_registration",
     "run_gicp_registration",

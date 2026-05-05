@@ -2,7 +2,7 @@
 
 提供功能：
 - 粗配准：基于 FPFH 特征的 RANSAC / FGR 全局配准、PCA 主轴粗配准
-- 精配准：ICP 迭代最近点配准（支持 Point-to-Point / Point-to-Plane）
+- 精配准：ICP / GICP / 对应点集 SVD 配准
 """
 from __future__ import annotations
 
@@ -124,6 +124,29 @@ def _point_cloud_distance_rmse(
     if distances.size == 0:
         return float("nan")
     return float(np.sqrt(np.mean(distances * distances)))
+
+
+def _build_registration_result_from_transform(
+    source: o3d.geometry.PointCloud,
+    target: o3d.geometry.PointCloud,
+    transformation: np.ndarray,
+    max_correspondence_distance: float,
+) -> RegistrationResult:
+    transformed_source = clone_point_cloud(source)
+    transformed_source.transform(transformation)
+    fitness, inlier_rmse = _evaluate_registration_result(
+        source,
+        target,
+        transformation,
+        max_correspondence_distance,
+    )
+    return RegistrationResult(
+        transformation=np.asarray(transformation, dtype=float),
+        fitness=fitness,
+        inlier_rmse=inlier_rmse,
+        rmse=_point_cloud_distance_rmse(transformed_source, target),
+        transformed_source=transformed_source,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -400,4 +423,47 @@ def run_gicp_registration(
         method="generalized_icp",
         max_iteration=max_iteration,
         initial_transform=initial_transform,
+    )
+
+
+def run_corresponding_points_svd_registration(
+    source: o3d.geometry.PointCloud,
+    target: o3d.geometry.PointCloud,
+    max_correspondence_distance: float,
+) -> RegistrationResult:
+    if source.is_empty():
+        raise ValueError("Source point cloud is empty.")
+    if target.is_empty():
+        raise ValueError("Target point cloud is empty.")
+    if max_correspondence_distance <= 0:
+        raise ValueError("max_correspondence_distance must be > 0")
+
+    source_points = np.asarray(source.points, dtype=float)
+    target_points = np.asarray(target.points, dtype=float)
+    if source_points.shape != target_points.shape:
+        raise ValueError("Source and target must have the same number of corresponding points.")
+    if source_points.shape[0] < 3:
+        raise ValueError("At least 3 corresponding points are required.")
+
+    source_center = np.mean(source_points, axis=0)
+    target_center = np.mean(target_points, axis=0)
+    source_centered = source_points - source_center
+    target_centered = target_points - target_center
+    covariance = target_centered.T @ source_centered / float(source_points.shape[0])
+    u, _, vh = np.linalg.svd(covariance)
+    rotation = u @ vh
+    if np.linalg.det(rotation) < 0:
+        u[:, -1] *= -1.0
+        rotation = u @ vh
+
+    translation = target_center - rotation @ source_center
+    transformation = np.eye(4)
+    transformation[:3, :3] = rotation
+    transformation[:3, 3] = translation
+
+    return _build_registration_result_from_transform(
+        source=source,
+        target=target,
+        transformation=transformation,
+        max_correspondence_distance=max_correspondence_distance,
     )

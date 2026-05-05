@@ -7,6 +7,7 @@ import streamlit as st
 from utils import (
     build_registration_figure,
     clone_point_cloud,
+    run_corresponding_points_svd_registration,
     run_fast_global_registration,
     run_gicp_registration,
     run_global_registration,
@@ -243,29 +244,39 @@ def _render_fine_registration_module(source_current, target_cloud, suggested_cor
         "point_to_plane": "点到面 ICP",
         "robust_point_to_plane": "鲁棒损失点到面 ICP",
         "generalized_icp": "GICP 配准（Generalized ICP）",
+        "corresponding_points_svd": "对应点集 SVD 配准",
     }
     method_run_labels = {
         "point_to_point": "运行点到点精配准",
         "point_to_plane": "运行点到面精配准",
         "robust_point_to_plane": "运行鲁棒损失 ICP 精配准",
         "generalized_icp": "运行 GICP 精配准",
+        "corresponding_points_svd": "运行对应点集 SVD 精配准",
     }
     method_result_labels = {
         "point_to_point": "点到点 ICP",
         "point_to_plane": "点到面 ICP",
         "robust_point_to_plane": "鲁棒损失 ICP",
         "generalized_icp": "GICP",
+        "corresponding_points_svd": "对应点集 SVD",
     }
     method_workflow_ops = {
         "point_to_point": "run_icp_registration",
         "point_to_plane": "run_icp_registration",
         "robust_point_to_plane": "run_robust_icp_registration",
         "generalized_icp": "run_gicp_registration",
+        "corresponding_points_svd": "run_corresponding_points_svd_registration",
     }
 
     method = st.selectbox(
         "精配准方法",
-        options=["point_to_point", "point_to_plane", "robust_point_to_plane", "generalized_icp"],
+        options=[
+            "point_to_point",
+            "point_to_plane",
+            "robust_point_to_plane",
+            "generalized_icp",
+            "corresponding_points_svd",
+        ],
         format_func=lambda x: method_labels.get(str(x), str(x)),
         key="icp_method",
     )
@@ -278,13 +289,20 @@ def _render_fine_registration_module(source_current, target_cloud, suggested_cor
         format=UI_FLOAT_FORMAT,
         key="icp_max_corr",
     )
-    max_iter = st.number_input(
-        "最大迭代次数",
-        min_value=1,
-        max_value=200000000,
-        value=1000,
-        key="icp_max_iter",
-    )
+    if method == "corresponding_points_svd":
+        max_iter = 1
+        st.info(
+            "对应点集 SVD 配准要求 Source 和 Target 点数完全一致，并且第 i 个 Source 点与第 i 个 Target 点互为对应点。"
+            "该方法不进行最近邻搜索，也没有迭代过程；如果点顺序不对应，结果会错误。"
+        )
+    else:
+        max_iter = st.number_input(
+            "最大迭代次数",
+            min_value=1,
+            max_value=200000000,
+            value=1000,
+            key="icp_max_iter",
+        )
     if method == "robust_point_to_plane":
         loss_labels = {
             "l2": "L2Loss",
@@ -321,7 +339,10 @@ def _render_fine_registration_module(source_current, target_cloud, suggested_cor
             "GICP 会综合点到点和局部面结构信息进行配准，适合有局部几何结构的点云。"
             "它仍然依赖较合理的初始位姿和最大对应点距离。"
         )
-    use_centroid_init = st.checkbox("使用质心平移作为精配准初值", value=False)
+    if method == "corresponding_points_svd":
+        use_centroid_init = False
+    else:
+        use_centroid_init = st.checkbox("使用质心平移作为精配准初值", value=False)
 
     current_method_label = method_result_labels.get(str(method), str(method))
     if st.button(method_run_labels.get(str(method), "运行精配准"), use_container_width=True, key="btn_run_icp_registration"):
@@ -336,7 +357,16 @@ def _render_fine_registration_module(source_current, target_cloud, suggested_cor
             st.info("已使用质心平移作为精配准初始位姿。")
 
         try:
-            if method == "generalized_icp":
+            if method == "corresponding_points_svd":
+                result = run_corresponding_points_svd_registration(
+                    source=source_current,
+                    target=target_cloud,
+                    max_correspondence_distance=float(max_corr),
+                )
+                workflow_params = {
+                    "max_correspondence_distance": float(max_corr),
+                }
+            elif method == "generalized_icp":
                 result = run_gicp_registration(
                     source=source_current,
                     target=target_cloud,
