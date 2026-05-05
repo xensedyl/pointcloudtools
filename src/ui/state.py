@@ -44,6 +44,14 @@ def init_state() -> None:
         "point_cloud_statistics_standard_deviation": None,
         "point_cloud_statistics_point_count": None,
         "point_cloud_statistics_ddof": None,
+        "point_cloud_covariance_center": None,
+        "point_cloud_covariance_matrix": None,
+        "point_cloud_covariance_point_count": None,
+        "point_cloud_heatmap_preview": None,
+        "point_cloud_heatmap_axis": None,
+        "point_cloud_heatmap_min": None,
+        "point_cloud_heatmap_max": None,
+        "point_cloud_heatmap_point_count": None,
         "source_clustered": None,
         "source_cluster_labels": None,
         "cluster_last_method": None,
@@ -250,6 +258,14 @@ def clear_analysis_state() -> None:
     st.session_state.point_cloud_statistics_standard_deviation = None
     st.session_state.point_cloud_statistics_point_count = None
     st.session_state.point_cloud_statistics_ddof = None
+    st.session_state.point_cloud_covariance_center = None
+    st.session_state.point_cloud_covariance_matrix = None
+    st.session_state.point_cloud_covariance_point_count = None
+    st.session_state.point_cloud_heatmap_preview = None
+    st.session_state.point_cloud_heatmap_axis = None
+    st.session_state.point_cloud_heatmap_min = None
+    st.session_state.point_cloud_heatmap_max = None
+    st.session_state.point_cloud_heatmap_point_count = None
     st.session_state.source_cluster_labels = None
     st.session_state.cluster_last_method = None
     st.session_state.cluster_last_params = None

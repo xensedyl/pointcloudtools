@@ -10,6 +10,7 @@ import open3d as o3d
 from .io_utils import clone_point_cloud
 
 CentroidMethod = Literal["open3d", "numpy_mean"]
+ElevationAxis = Literal["x", "y", "z"]
 
 
 @dataclass(slots=True)
@@ -44,6 +45,22 @@ class PointCloudStatisticsResult:
     ddof: int
 
 
+@dataclass(slots=True)
+class PointCloudCovarianceResult:
+    center: np.ndarray
+    covariance: np.ndarray
+    point_count: int
+
+
+@dataclass(slots=True)
+class PointCloudElevationHeatmapResult:
+    colored_cloud: o3d.geometry.PointCloud
+    axis: ElevationAxis
+    min_value: float
+    max_value: float
+    point_count: int
+
+
 def _validate_points(point_cloud: o3d.geometry.PointCloud) -> np.ndarray:
     if point_cloud.is_empty():
         raise ValueError("Point cloud is empty.")
@@ -70,6 +87,14 @@ def _compute_center(
     if center.shape != (3,) or not np.all(np.isfinite(center)):
         raise ValueError("Computed centroid is invalid.")
     return center
+
+
+def _hot_colormap(normalized: np.ndarray) -> np.ndarray:
+    normalized = np.clip(normalized, 0.0, 1.0)
+    r = np.clip(3.0 * normalized, 0.0, 1.0)
+    g = np.clip(3.0 * normalized - 1.0, 0.0, 1.0)
+    b = np.clip(3.0 * normalized - 2.0, 0.0, 1.0)
+    return np.column_stack((r, g, b)).astype(np.float64)
 
 
 def run_point_cloud_centroid(
@@ -155,4 +180,57 @@ def run_point_cloud_statistics(
         standard_deviation=standard_deviation,
         point_count=point_count,
         ddof=int(ddof),
+    )
+
+
+def run_point_cloud_covariance(point_cloud: o3d.geometry.PointCloud) -> PointCloudCovarianceResult:
+    points = _validate_points(point_cloud)
+    center, covariance = point_cloud.compute_mean_and_covariance()
+    center = np.asarray(center, dtype=np.float64)
+    covariance = np.asarray(covariance, dtype=np.float64)
+
+    if (
+        center.shape != (3,)
+        or covariance.shape != (3, 3)
+        or not np.all(np.isfinite(center))
+        or not np.all(np.isfinite(covariance))
+    ):
+        raise ValueError("Computed covariance is invalid.")
+
+    return PointCloudCovarianceResult(
+        center=center,
+        covariance=covariance,
+        point_count=int(points.shape[0]),
+    )
+
+
+def run_point_cloud_elevation_heatmap(
+    point_cloud: o3d.geometry.PointCloud,
+    *,
+    axis: ElevationAxis = "z",
+) -> PointCloudElevationHeatmapResult:
+    points = _validate_points(point_cloud)
+    axis_index = {"x": 0, "y": 1, "z": 2}.get(axis)
+    if axis_index is None:
+        raise ValueError(f"Unsupported elevation axis: {axis}")
+
+    values = points[:, axis_index].astype(np.float64)
+    min_value = float(np.min(values))
+    max_value = float(np.max(values))
+    value_span = max_value - min_value
+
+    if value_span <= 1e-12:
+        normalized = np.full(values.shape, 0.5, dtype=np.float64)
+    else:
+        normalized = (values - min_value) / value_span
+
+    colored_cloud = clone_point_cloud(point_cloud)
+    colored_cloud.colors = o3d.utility.Vector3dVector(_hot_colormap(normalized))
+
+    return PointCloudElevationHeatmapResult(
+        colored_cloud=colored_cloud,
+        axis=axis,
+        min_value=min_value,
+        max_value=max_value,
+        point_count=int(points.shape[0]),
     )

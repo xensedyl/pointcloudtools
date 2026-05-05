@@ -9,7 +9,9 @@ import open3d as o3d
 from utils.basic_ops import (
     run_point_cloud_bounds,
     run_point_cloud_centroid,
+    run_point_cloud_covariance,
     run_point_cloud_demean,
+    run_point_cloud_elevation_heatmap,
     run_point_cloud_statistics,
 )
 from utils.filter_ops import (
@@ -683,6 +685,47 @@ def test_build_workflow_script_supports_point_cloud_statistics() -> None:
     assert "pcutils." not in script
 
 
+def test_build_workflow_script_supports_point_cloud_covariance() -> None:
+    script = build_workflow_script(
+        [
+            {
+                "category": "source",
+                "op": "run_point_cloud_covariance",
+                "title": "计算归一化协方差矩阵",
+                "params": {},
+            }
+        ]
+    )
+
+    assert "from utils import (" in script
+    assert "    run_point_cloud_covariance," in script
+    assert "run_point_cloud_covariance(current)" in script
+    assert "current = _covariance_result" not in script
+    assert "pcutils." not in script
+
+
+def test_build_workflow_script_supports_point_cloud_elevation_heatmap() -> None:
+    script = build_workflow_script(
+        [
+            {
+                "category": "source",
+                "op": "run_point_cloud_elevation_heatmap",
+                "title": "高程热力图渲染",
+                "params": {
+                    "axis": "y",
+                },
+            }
+        ]
+    )
+
+    assert "from utils import (" in script
+    assert "    run_point_cloud_elevation_heatmap," in script
+    assert "run_point_cloud_elevation_heatmap(" in script
+    assert 'axis="y"' in script
+    assert "current = _heatmap_result.colored_cloud" in script
+    assert "pcutils." not in script
+
+
 def test_build_workflow_script_supports_pyransac3d_plane_fit() -> None:
     script = build_workflow_script(
         [
@@ -1222,6 +1265,53 @@ def test_run_point_cloud_statistics_returns_sample_statistics() -> None:
     assert np.allclose(result.standard_deviation, [2.0, 2.0, 2.0])
     assert result.point_count == 3
     assert result.ddof == 1
+
+
+def test_run_point_cloud_covariance_returns_center_and_matrix() -> None:
+    cloud = _build_point_cloud(
+        np.array(
+            [
+                [0.0, 0.0, 0.0],
+                [2.0, 0.0, 0.0],
+                [0.0, 4.0, 0.0],
+                [0.0, 0.0, 6.0],
+            ],
+            dtype=float,
+        )
+    )
+
+    result = run_point_cloud_covariance(cloud)
+
+    expected_center = np.array([0.5, 1.0, 1.5], dtype=float)
+    expected_covariance = np.cov(np.asarray(cloud.points).T, bias=True)
+    assert np.allclose(result.center, expected_center)
+    assert result.covariance.shape == (3, 3)
+    assert np.allclose(result.covariance, expected_covariance)
+    assert result.point_count == 4
+
+
+def test_run_point_cloud_elevation_heatmap_adds_colors() -> None:
+    cloud = _build_point_cloud(
+        np.array(
+            [
+                [0.0, 0.0, 0.0],
+                [1.0, 2.0, 3.0],
+                [2.0, 4.0, 6.0],
+            ],
+            dtype=float,
+        )
+    )
+
+    result = run_point_cloud_elevation_heatmap(cloud, axis="z")
+
+    colors = np.asarray(result.colored_cloud.colors)
+    assert result.axis == "z"
+    assert np.isclose(result.min_value, 0.0)
+    assert np.isclose(result.max_value, 6.0)
+    assert result.point_count == 3
+    assert colors.shape == (3, 3)
+    assert np.all(colors >= 0.0)
+    assert np.all(colors <= 1.0)
 
 
 def test_normal_estimation_aligns_with_reference_direction() -> None:

@@ -3,11 +3,15 @@
 from .basic_ops import (
     PointCloudBoundsResult,
     PointCloudCentroidResult,
+    PointCloudCovarianceResult,
     PointCloudDemeanResult,
+    PointCloudElevationHeatmapResult,
     PointCloudStatisticsResult,
     run_point_cloud_bounds,
     run_point_cloud_centroid,
+    run_point_cloud_covariance,
     run_point_cloud_demean,
+    run_point_cloud_elevation_heatmap,
     run_point_cloud_statistics,
 )
 from .io_utils import (
@@ -125,6 +129,8 @@ __all__ = [
     "PointCloudDemeanResult",
     "PointCloudBoundsResult",
     "PointCloudStatisticsResult",
+    "PointCloudCovarianceResult",
+    "PointCloudElevationHeatmapResult",
     "CoarseRegistrationResult",
     "BoundingBoxResult",
     "Circle3DFitResult",
@@ -183,6 +189,8 @@ __all__ = [
     "run_point_cloud_bounds",
     "run_point_cloud_demean",
     "run_point_cloud_centroid",
+    "run_point_cloud_covariance",
+    "run_point_cloud_elevation_heatmap",
     "run_point_cloud_statistics",
     "run_circle3d_indirect_adjustment",
     "run_circle3d_least_squares",

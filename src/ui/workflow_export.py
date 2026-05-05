@@ -145,6 +145,8 @@ def _required_source_imports(step: dict[str, Any]) -> set[str]:
         "run_point_cloud_demean",
         "run_point_cloud_bounds",
         "run_point_cloud_statistics",
+        "run_point_cloud_covariance",
+        "run_point_cloud_elevation_heatmap",
         "run_normal_estimation",
         "run_bounding_boxes",
         "run_fpfh_feature",
@@ -534,6 +536,15 @@ def _emit_source_step(step: dict[str, Any]) -> list[str]:
             "current, "
             f"ddof={_literal(params.get('ddof', 1))})"
         )
+    elif op == "run_point_cloud_covariance":
+        lines.append("    _covariance_result = run_point_cloud_covariance(current)")
+    elif op == "run_point_cloud_elevation_heatmap":
+        lines.append(
+            "    _heatmap_result = run_point_cloud_elevation_heatmap("
+            "current, "
+            f"axis={_literal(params.get('axis', 'z'))})"
+        )
+        lines.append("    current = _heatmap_result.colored_cloud")
     elif op == "run_normal_estimation":
         normal_lines = [
             "    _normal_result = run_normal_estimation(",

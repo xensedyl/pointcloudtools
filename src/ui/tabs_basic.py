@@ -11,7 +11,9 @@ from utils import (
     clone_point_cloud,
     run_point_cloud_bounds,
     run_point_cloud_centroid,
+    run_point_cloud_covariance,
     run_point_cloud_demean,
+    run_point_cloud_elevation_heatmap,
     run_point_cloud_statistics,
 )
 
@@ -26,6 +28,12 @@ from .views import render_before_after
 _CENTROID_METHOD_LABELS = {
     "open3d": "Open3D 内置 get_center()",
     "numpy_mean": "NumPy 均值",
+}
+
+_ELEVATION_AXIS_LABELS = {
+    "x": "X 方向高程",
+    "y": "Y 方向高程",
+    "z": "Z 方向高程",
 }
 
 
@@ -320,6 +328,141 @@ def _render_statistics_module(source_current: o3d.geometry.PointCloud) -> None:
         st.success("已将当前基础操作加入导出流程。")
 
 
+def _render_covariance_module(source_current: o3d.geometry.PointCloud) -> None:
+    st.markdown("### 归一化协方差矩阵")
+    st.caption("计算当前点云的中心点和 3x3 协方差矩阵，不修改当前点云。")
+    st.info(
+        "算法流程：调用 Open3D 的 `compute_mean_and_covariance()`，同时得到点云中心和归一化协方差矩阵。\n\n"
+        "理解方式：协方差矩阵反映了点云在 X、Y、Z 三个方向上的离散程度，以及各坐标轴之间的相关性。"
+        "它常用于 PCA 主方向分析、姿态估计、点云分布统计和形状分析。"
+    )
+
+    if st.button("计算归一化协方差矩阵", use_container_width=True):
+        try:
+            result = run_point_cloud_covariance(source_current)
+        except ValueError as exc:
+            st.error(f"归一化协方差矩阵计算失败: {exc}")
+        else:
+            st.session_state.point_cloud_covariance_center = result.center
+            st.session_state.point_cloud_covariance_matrix = result.covariance
+            st.session_state.point_cloud_covariance_point_count = result.point_count
+            st.success("归一化协方差矩阵计算完成。")
+
+    center = st.session_state.point_cloud_covariance_center
+    covariance = st.session_state.point_cloud_covariance_matrix
+    point_count_used = st.session_state.point_cloud_covariance_point_count
+
+    if center is None or covariance is None or point_count_used is None:
+        return
+
+    center = np.asarray(center, dtype=np.float64)
+    covariance = np.asarray(covariance, dtype=np.float64)
+
+    st.plotly_chart(
+        build_point_cloud_centroid_figure(
+            source_current,
+            center,
+            "协方差矩阵参考可视化",
+        ),
+        use_container_width=True,
+    )
+
+    c1, c2, c3, c4 = st.columns(4)
+    c1.metric("中心 X", f"{center[0]:.9f}")
+    c2.metric("中心 Y", f"{center[1]:.9f}")
+    c3.metric("中心 Z", f"{center[2]:.9f}")
+    c4.metric("点数", f"{int(point_count_used):,}")
+
+    st.markdown("#### 3x3 协方差矩阵")
+    st.dataframe(
+        covariance,
+        use_container_width=True,
+    )
+
+    st.caption("这个基础操作不会修改当前点云；点击“应用”后，会把当前操作加入导出流程脚本。")
+    if st.button("应用当前协方差矩阵操作到导出流程", use_container_width=True):
+        record_workflow_step(
+            category="source",
+            op="run_point_cloud_covariance",
+            title="计算归一化协方差矩阵",
+            params={},
+        )
+        st.success("已将当前基础操作加入导出流程。")
+
+
+def _render_elevation_heatmap_module(source_current: o3d.geometry.PointCloud) -> None:
+    st.markdown("### 高程热力图")
+    st.caption("根据点云在指定坐标轴上的高程值进行伪彩色渲染。")
+    st.info(
+        "算法流程：选定一个坐标轴作为高程方向，把该方向上的坐标值归一化到 0 到 1，"
+        "再用 hot 热力图颜色映射给点云赋色。\n\n"
+        "理解方式：如果选择 Z 方向，就是按高度着色；如果选择 X 或 Y，"
+        "则分别按 X 或 Y 坐标大小着色。这个操作常用于快速观察点云在某个方向上的空间分布。"
+    )
+
+    axis = st.selectbox(
+        "高程方向",
+        options=list(_ELEVATION_AXIS_LABELS),
+        format_func=lambda value: _ELEVATION_AXIS_LABELS[value],
+        key="point_cloud_heatmap_axis_select",
+    )
+
+    if st.button("计算高程热力图", use_container_width=True):
+        try:
+            result = run_point_cloud_elevation_heatmap(source_current, axis=axis)
+        except ValueError as exc:
+            st.error(f"高程热力图计算失败: {exc}")
+        else:
+            st.session_state.point_cloud_heatmap_preview = result.colored_cloud
+            st.session_state.point_cloud_heatmap_axis = result.axis
+            st.session_state.point_cloud_heatmap_min = result.min_value
+            st.session_state.point_cloud_heatmap_max = result.max_value
+            st.session_state.point_cloud_heatmap_point_count = result.point_count
+            st.success(
+                "高程热力图计算完成: "
+                f"{_ELEVATION_AXIS_LABELS[result.axis]} "
+                f"| 最小值={result.min_value:.9f} "
+                f"| 最大值={result.max_value:.9f}"
+            )
+
+    preview_cloud = st.session_state.point_cloud_heatmap_preview
+    axis_used = st.session_state.point_cloud_heatmap_axis
+    min_value = st.session_state.point_cloud_heatmap_min
+    max_value = st.session_state.point_cloud_heatmap_max
+    point_count_used = st.session_state.point_cloud_heatmap_point_count
+
+    if (
+        preview_cloud is None
+        or axis_used is None
+        or min_value is None
+        or max_value is None
+        or point_count_used is None
+    ):
+        return
+
+    render_before_after(source_current, preview_cloud, key_suffix="_basic_heatmap")
+    st.caption("先检查热力图渲染结果，确认后再决定是否更新当前点云颜色。")
+
+    c1, c2, c3, c4 = st.columns(4)
+    c1.metric("高程方向", _ELEVATION_AXIS_LABELS[str(axis_used)])
+    c2.metric("最小值", f"{float(min_value):.9f}")
+    c3.metric("最大值", f"{float(max_value):.9f}")
+    c4.metric("点数", f"{int(point_count_used):,}")
+
+    if st.button("应用热力图结果到当前点云", use_container_width=True):
+        st.session_state.source_current = clone_point_cloud(preview_cloud)
+        clear_analysis_state()
+        clear_registration_state()
+        record_workflow_step(
+            category="source",
+            op="run_point_cloud_elevation_heatmap",
+            title="高程热力图渲染",
+            params={"axis": str(axis_used)},
+        )
+        st.success("已将热力图结果应用到当前点云。")
+        st.rerun()
+
+
 def render_basic_tab() -> None:
     st.subheader("基础操作")
 
@@ -328,8 +471,8 @@ def render_basic_tab() -> None:
         st.info("请先加载源点云。")
         return
 
-    centroid_tab, demean_tab, bounds_tab, statistics_tab = st.tabs(
-        ["点云质心", "点云去质心", "点云坐标最值", "点云统计"]
+    centroid_tab, demean_tab, bounds_tab, statistics_tab, covariance_tab, heatmap_tab = st.tabs(
+        ["点云质心", "点云去质心", "点云坐标最值", "点云统计", "归一化协方差矩阵", "高程热力图"]
     )
     with centroid_tab:
         _render_centroid_module(source_current)
@@ -339,3 +482,7 @@ def render_basic_tab() -> None:
         _render_bounds_module(source_current)
     with statistics_tab:
         _render_statistics_module(source_current)
+    with covariance_tab:
+        _render_covariance_module(source_current)
+    with heatmap_tab:
+        _render_elevation_heatmap_module(source_current)
