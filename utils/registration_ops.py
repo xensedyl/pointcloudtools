@@ -197,7 +197,7 @@ def run_icp_registration(
     source: o3d.geometry.PointCloud,
     target: o3d.geometry.PointCloud,
     max_correspondence_distance: float,
-    method: Literal["point_to_point", "point_to_plane", "robust_point_to_plane"],
+    method: Literal["point_to_point", "point_to_plane", "robust_point_to_plane", "generalized_icp"],
     max_iteration: int,
     initial_transform: np.ndarray | None = None,
     loss: str = "l2",
@@ -212,8 +212,10 @@ def run_icp_registration(
         raise ValueError("max_correspondence_distance must be > 0")
     if max_iteration < 1:
         raise ValueError("max_iteration must be >= 1")
-    if method not in {"point_to_point", "point_to_plane", "robust_point_to_plane"}:
-        raise ValueError("method must be 'point_to_point', 'point_to_plane', or 'robust_point_to_plane'")
+    if method not in {"point_to_point", "point_to_plane", "robust_point_to_plane", "generalized_icp"}:
+        raise ValueError(
+            "method must be 'point_to_point', 'point_to_plane', 'robust_point_to_plane', or 'generalized_icp'"
+        )
 
     source_copy = clone_point_cloud(source)
     target_copy = clone_point_cloud(target)
@@ -233,14 +235,24 @@ def run_icp_registration(
     init_transform = np.eye(4) if initial_transform is None else initial_transform
     convergence = o3d.pipelines.registration.ICPConvergenceCriteria(max_iteration=max_iteration)
 
-    result = o3d.pipelines.registration.registration_icp(
-        source_copy,
-        target_copy,
-        max_correspondence_distance,
-        init_transform,
-        estimation,
-        convergence,
-    )
+    if method == "generalized_icp":
+        result = o3d.pipelines.registration.registration_generalized_icp(
+            source_copy,
+            target_copy,
+            max_correspondence_distance,
+            init_transform,
+            o3d.pipelines.registration.TransformationEstimationForGeneralizedICP(),
+            convergence,
+        )
+    else:
+        result = o3d.pipelines.registration.registration_icp(
+            source_copy,
+            target_copy,
+            max_correspondence_distance,
+            init_transform,
+            estimation,
+            convergence,
+        )
 
     transformed_source = clone_point_cloud(source)
     transformed_source.transform(result.transformation)
@@ -250,4 +262,42 @@ def run_icp_registration(
         fitness=float(result.fitness),
         inlier_rmse=float(result.inlier_rmse),
         transformed_source=transformed_source,
+    )
+
+
+def run_robust_icp_registration(
+    source: o3d.geometry.PointCloud,
+    target: o3d.geometry.PointCloud,
+    max_correspondence_distance: float,
+    max_iteration: int,
+    initial_transform: np.ndarray | None = None,
+    loss: str = "l2",
+    loss_scale: float = 1.0,
+) -> RegistrationResult:
+    return run_icp_registration(
+        source=source,
+        target=target,
+        max_correspondence_distance=max_correspondence_distance,
+        method="robust_point_to_plane",
+        max_iteration=max_iteration,
+        initial_transform=initial_transform,
+        loss=loss,
+        loss_scale=loss_scale,
+    )
+
+
+def run_gicp_registration(
+    source: o3d.geometry.PointCloud,
+    target: o3d.geometry.PointCloud,
+    max_correspondence_distance: float,
+    max_iteration: int,
+    initial_transform: np.ndarray | None = None,
+) -> RegistrationResult:
+    return run_icp_registration(
+        source=source,
+        target=target,
+        max_correspondence_distance=max_correspondence_distance,
+        method="generalized_icp",
+        max_iteration=max_iteration,
+        initial_transform=initial_transform,
     )

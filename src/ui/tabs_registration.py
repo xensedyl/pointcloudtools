@@ -8,8 +8,10 @@ from utils import (
     build_registration_figure,
     clone_point_cloud,
     run_fast_global_registration,
+    run_gicp_registration,
     run_global_registration,
     run_icp_registration,
+    run_robust_icp_registration,
 )
 
 from .config import UI_FLOAT_FORMAT
@@ -195,14 +197,35 @@ def _render_fine_registration_module(source_current, target_cloud, suggested_cor
         "如果需要基于粗配准继续精配准，请先在粗配准模块中应用粗配准结果到当前点云，再运行 ICP。"
     )
 
+    method_labels = {
+        "point_to_point": "点到点 ICP",
+        "point_to_plane": "点到面 ICP",
+        "robust_point_to_plane": "鲁棒损失点到面 ICP",
+        "generalized_icp": "GICP 配准（Generalized ICP）",
+    }
+    method_run_labels = {
+        "point_to_point": "运行点到点 ICP 精配准",
+        "point_to_plane": "运行点到面 ICP 精配准",
+        "robust_point_to_plane": "运行鲁棒损失 ICP 精配准",
+        "generalized_icp": "运行 GICP 精配准",
+    }
+    method_result_labels = {
+        "point_to_point": "点到点 ICP",
+        "point_to_plane": "点到面 ICP",
+        "robust_point_to_plane": "鲁棒损失 ICP",
+        "generalized_icp": "GICP",
+    }
+    method_workflow_ops = {
+        "point_to_point": "run_icp_registration",
+        "point_to_plane": "run_icp_registration",
+        "robust_point_to_plane": "run_robust_icp_registration",
+        "generalized_icp": "run_gicp_registration",
+    }
+
     method = st.selectbox(
         "ICP 方法",
-        options=["point_to_point", "point_to_plane", "robust_point_to_plane"],
-        format_func=lambda x: {
-            "point_to_point": "点到点 ICP",
-            "point_to_plane": "点到面 ICP",
-            "robust_point_to_plane": "鲁棒损失点到面 ICP",
-        }.get(str(x), str(x)),
+        options=["point_to_point", "point_to_plane", "robust_point_to_plane", "generalized_icp"],
+        format_func=lambda x: method_labels.get(str(x), str(x)),
         key="icp_method",
     )
     max_corr = st.number_input(
@@ -252,9 +275,15 @@ def _render_fine_registration_module(source_current, target_cloud, suggested_cor
     else:
         loss = "l2"
         loss_scale = 1.0
+    if method == "generalized_icp":
+        st.caption(
+            "GICP 会综合点到点和局部面结构信息进行配准，适合有局部几何结构的点云。"
+            "它仍然依赖较合理的初始位姿和最大对应点距离。"
+        )
     use_centroid_init = st.checkbox("使用质心平移作为 ICP 初值", value=True)
 
-    if st.button("运行 ICP 精配准", use_container_width=True, key="btn_run_icp_registration"):
+    current_method_label = method_result_labels.get(str(method), str(method))
+    if st.button(method_run_labels.get(str(method), "运行精配准"), use_container_width=True, key="btn_run_icp_registration"):
         initial_transform: np.ndarray | None = None
         initial_mode = "identity"
         if use_centroid_init:
@@ -266,33 +295,63 @@ def _render_fine_registration_module(source_current, target_cloud, suggested_cor
             st.info("已使用质心平移作为 ICP 初始位姿。")
 
         try:
-            result = run_icp_registration(
-                source=source_current,
-                target=target_cloud,
-                max_correspondence_distance=float(max_corr),
-                method=method,
-                max_iteration=int(max_iter),
-                initial_transform=initial_transform,
-                loss=str(loss),
-                loss_scale=float(loss_scale),
-            )
+            if method == "generalized_icp":
+                result = run_gicp_registration(
+                    source=source_current,
+                    target=target_cloud,
+                    max_correspondence_distance=float(max_corr),
+                    max_iteration=int(max_iter),
+                    initial_transform=initial_transform,
+                )
+                workflow_params = {
+                    "max_correspondence_distance": float(max_corr),
+                    "max_iteration": int(max_iter),
+                    "initial_transform": initial_mode,
+                }
+            elif method == "robust_point_to_plane":
+                result = run_robust_icp_registration(
+                    source=source_current,
+                    target=target_cloud,
+                    max_correspondence_distance=float(max_corr),
+                    max_iteration=int(max_iter),
+                    initial_transform=initial_transform,
+                    loss=str(loss),
+                    loss_scale=float(loss_scale),
+                )
+                workflow_params = {
+                    "max_correspondence_distance": float(max_corr),
+                    "max_iteration": int(max_iter),
+                    "initial_transform": initial_mode,
+                    "loss": str(loss),
+                    "loss_scale": float(loss_scale),
+                }
+            else:
+                result = run_icp_registration(
+                    source=source_current,
+                    target=target_cloud,
+                    max_correspondence_distance=float(max_corr),
+                    method=method,
+                    max_iteration=int(max_iter),
+                    initial_transform=initial_transform,
+                )
+                workflow_params = {
+                    "max_correspondence_distance": float(max_corr),
+                    "method": str(method),
+                    "max_iteration": int(max_iter),
+                    "initial_transform": initial_mode,
+                }
         except ValueError as exc:
-            st.error(f"ICP 配准失败: {exc}")
+            st.error(f"{current_method_label} 配准失败: {exc}")
             return
 
         st.session_state.registration_result = result
         st.session_state.registered_source = result.transformed_source
-        st.session_state.icp_registration_params = {
-            "max_correspondence_distance": float(max_corr),
-            "method": str(method),
-            "max_iteration": int(max_iter),
-            "initial_transform": initial_mode,
-            "loss": str(loss),
-            "loss_scale": float(loss_scale),
-        }
-        st.success(f"ICP 完成: fitness={result.fitness:.4f}, inlier_rmse={result.inlier_rmse:.6f}")
+        st.session_state.registration_op = method_workflow_ops.get(str(method), "run_icp_registration")
+        st.session_state.registration_title = f"{current_method_label} 精配准（应用到当前点云）"
+        st.session_state.icp_registration_params = workflow_params
+        st.success(f"{current_method_label} 完成: fitness={result.fitness:.4f}, inlier_rmse={result.inlier_rmse:.6f}")
         if result.fitness < 1e-4:
-            st.warning("ICP fitness 非常低，可能对应点不足。请增大最大对应点距离，或先运行粗配准后再 ICP。")
+            st.warning(f"{current_method_label} fitness 非常低，可能对应点不足。请增大最大对应点距离，或先运行粗配准后再精配准。")
 
     registration_result = st.session_state.registration_result
     registered_source = st.session_state.registered_source
@@ -301,11 +360,11 @@ def _render_fine_registration_module(source_current, target_cloud, suggested_cor
             build_registration_figure(
                 registered_source,
                 target_cloud,
-                "精配准后（Transformed Source vs Target）",
+                f"{st.session_state.get('registration_title', '精配准结果')}（Transformed Source vs Target）",
             ),
             use_container_width=True,
         )
-        st.write("ICP 变换矩阵")
+        st.write(f"{st.session_state.get('registration_title', '精配准')}变换矩阵")
         matrix_text = np.array2string(
             registration_result.transformation,
             formatter={"float_kind": lambda x: f"{x: .6f}"},
@@ -314,8 +373,8 @@ def _render_fine_registration_module(source_current, target_cloud, suggested_cor
         if st.button("应用精配准结果到当前点云", use_container_width=True, key="btn_apply_icp_registration"):
             _apply_registered_cloud_to_current(
                 cloud=registered_source,
-                op="run_icp_registration",
-                title="ICP 精配准（应用到当前点云）",
+                op=str(st.session_state.get("registration_op", "run_icp_registration")),
+                title=str(st.session_state.get("registration_title", "ICP 精配准（应用到当前点云）")),
                 params=dict(st.session_state.get("icp_registration_params", {})),
                 success_message="已将精配准后的 Source 应用到当前点云。",
             )

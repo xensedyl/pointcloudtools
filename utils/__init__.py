@@ -41,8 +41,10 @@ from .registration_ops import (
     CoarseRegistrationResult,
     RegistrationResult,
     run_fast_global_registration,
+    run_gicp_registration,
     run_global_registration,
     run_icp_registration,
+    run_robust_icp_registration,
 )
 from .segmentation_ops import (
     CurvatureRangeSegmentationResult,
@@ -158,6 +160,7 @@ __all__ = [
     "run_euclidean_clustering",
     "run_fast_euclidean_clustering",
     "run_fast_global_registration",
+    "run_gicp_registration",
     "run_kmeans_clustering",
     "run_region_growing_segmentation",
     "run_convex_hull",
@@ -166,6 +169,7 @@ __all__ = [
     "run_normal_estimation",
     "run_global_registration",
     "run_icp_registration",
+    "run_robust_icp_registration",
     "run_line_least_squares_svd",
     "run_line_least_squares_z_parameter",
     "run_line_segmentation",

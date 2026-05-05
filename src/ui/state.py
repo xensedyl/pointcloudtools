@@ -136,6 +136,8 @@ def init_state() -> None:
         "coarse_registration_title": None,
         "coarse_registration_params": None,
         "registration_result": None,
+        "registration_op": None,
+        "registration_title": None,
         "icp_registration_params": None,
         "registered_source": None,
         "cluster_count": 0,
@@ -327,6 +329,8 @@ def clear_registration_state() -> None:
     st.session_state.coarse_registration_title = None
     st.session_state.coarse_registration_params = None
     st.session_state.registration_result = None
+    st.session_state.registration_op = None
+    st.session_state.registration_title = None
     st.session_state.icp_registration_params = None
     st.session_state.registered_source = None
     clear_registration_workflow_steps()

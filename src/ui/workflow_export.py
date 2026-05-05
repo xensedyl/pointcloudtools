@@ -197,7 +197,13 @@ def _required_source_imports(step: dict[str, Any]) -> set[str]:
 
 def _required_registration_imports(step: dict[str, Any]) -> set[str]:
     op = step.get("op")
-    if op in {"run_global_registration", "run_fast_global_registration", "run_icp_registration"}:
+    if op in {
+        "run_global_registration",
+        "run_fast_global_registration",
+        "run_icp_registration",
+        "run_robust_icp_registration",
+        "run_gicp_registration",
+    }:
         return {op}
     return set()
 
@@ -772,7 +778,7 @@ def _emit_registration_step(step: dict[str, Any]) -> list[str]:
         )
         if params.get("apply_to_current"):
             lines.append("    current = _coarse_result.transformed_source")
-    elif op == "run_icp_registration":
+    elif op in {"run_icp_registration", "run_robust_icp_registration", "run_gicp_registration"}:
         initial_mode = params.get("initial_transform")
         lines.extend(
             [
@@ -796,20 +802,45 @@ def _emit_registration_step(step: dict[str, Any]) -> list[str]:
             )
         else:
             lines.append("    _initial_transform = np.eye(4)")
-        lines.extend(
-            [
-                "    registration_result = run_icp_registration(",
-                "        source=current,",
-                "        target=_target,",
-                f"        max_correspondence_distance={_literal(params.get('max_correspondence_distance'))},",
-                f"        method={_literal(params.get('method'))},",
-                f"        max_iteration={_literal(params.get('max_iteration'))},",
-                "        initial_transform=_initial_transform,",
-                f"        loss={_literal(params.get('loss', 'l2'))},",
-                f"        loss_scale={_literal(params.get('loss_scale', 1.0))},",
-                "    )",
-            ]
-        )
+        if op == "run_gicp_registration":
+            lines.extend(
+                [
+                    "    registration_result = run_gicp_registration(",
+                    "        source=current,",
+                    "        target=_target,",
+                    f"        max_correspondence_distance={_literal(params.get('max_correspondence_distance'))},",
+                    f"        max_iteration={_literal(params.get('max_iteration'))},",
+                    "        initial_transform=_initial_transform,",
+                    "    )",
+                ]
+            )
+        elif op == "run_robust_icp_registration":
+            lines.extend(
+                [
+                    "    registration_result = run_robust_icp_registration(",
+                    "        source=current,",
+                    "        target=_target,",
+                    f"        max_correspondence_distance={_literal(params.get('max_correspondence_distance'))},",
+                    f"        max_iteration={_literal(params.get('max_iteration'))},",
+                    "        initial_transform=_initial_transform,",
+                    f"        loss={_literal(params.get('loss', 'l2'))},",
+                    f"        loss_scale={_literal(params.get('loss_scale', 1.0))},",
+                    "    )",
+                ]
+            )
+        else:
+            lines.extend(
+                [
+                    "    registration_result = run_icp_registration(",
+                    "        source=current,",
+                    "        target=_target,",
+                    f"        max_correspondence_distance={_literal(params.get('max_correspondence_distance'))},",
+                    f"        method={_literal(params.get('method'))},",
+                    f"        max_iteration={_literal(params.get('max_iteration'))},",
+                    "        initial_transform=_initial_transform,",
+                    "    )",
+                ]
+            )
         if params.get("apply_to_current"):
             lines.append("    current = registration_result.transformed_source")
     return lines
