@@ -391,6 +391,132 @@ def build_bounding_box_figure(
     return fig
 
 
+def _line_set_trace(
+    line_set: o3d.geometry.LineSet,
+    *,
+    name: str,
+    fallback_color: str,
+    width: int = 4,
+) -> tuple[go.Scatter3d | None, np.ndarray]:
+    line_points = np.asarray(line_set.points, dtype=np.float64)
+    line_indices = np.asarray(line_set.lines, dtype=np.int32)
+    if line_points.size == 0 or line_indices.size == 0:
+        return None, line_points
+
+    line_colors = np.asarray(line_set.colors, dtype=np.float64) if line_set.has_colors() else None
+    color = fallback_color
+    if line_colors is not None and line_colors.shape[0] > 0:
+        rgb = np.clip(line_colors[0] * 255, 0, 255).astype(np.uint8)
+        color = f"rgb({rgb[0]},{rgb[1]},{rgb[2]})"
+
+    x_lines: list[float | None] = []
+    y_lines: list[float | None] = []
+    z_lines: list[float | None] = []
+    for start_idx, end_idx in line_indices:
+        start = line_points[int(start_idx)]
+        end = line_points[int(end_idx)]
+        x_lines.extend([float(start[0]), float(end[0]), None])
+        y_lines.extend([float(start[1]), float(end[1]), None])
+        z_lines.extend([float(start[2]), float(end[2]), None])
+
+    if not x_lines:
+        return None, line_points
+
+    return (
+        go.Scatter3d(
+            x=x_lines,
+            y=y_lines,
+            z=z_lines,
+            mode="lines",
+            line={"width": width, "color": color},
+            name=name,
+        ),
+        line_points,
+    )
+
+
+def build_plane_bounding_boxes_figure(
+    source_cloud: o3d.geometry.PointCloud,
+    plane_cloud: o3d.geometry.PointCloud,
+    aabb_line_set: o3d.geometry.LineSet,
+    obb_line_set: o3d.geometry.LineSet,
+    title: str,
+    max_points: int | None = DEFAULT_MAX_POINTS,
+) -> go.Figure:
+    source_points, _ = _extract_points_and_colors(
+        point_cloud=source_cloud,
+        max_points=max_points,
+        fallback_color=(0.72, 0.72, 0.72),
+    )
+    plane_points, _ = _extract_points_and_colors(
+        point_cloud=plane_cloud,
+        max_points=max_points,
+        fallback_color=(1.0, 0.0, 0.0),
+    )
+
+    fig = go.Figure()
+    if source_points.shape[0] > 0:
+        fig.add_trace(
+            go.Scatter3d(
+                x=source_points[:, 0],
+                y=source_points[:, 1],
+                z=source_points[:, 2],
+                mode="markers",
+                marker={"size": DEFAULT_MARKER_SIZE, "opacity": 0.22, "color": "rgb(170,170,170)"},
+                name="All Points",
+            )
+        )
+    if plane_points.shape[0] > 0:
+        fig.add_trace(
+            go.Scatter3d(
+                x=plane_points[:, 0],
+                y=plane_points[:, 1],
+                z=plane_points[:, 2],
+                mode="markers",
+                marker={"size": DEFAULT_MARKER_SIZE, "opacity": 0.88, "color": "rgb(230,50,50)"},
+                name="Plane Inliers",
+            )
+        )
+
+    scene_parts = [points for points in (source_points, plane_points) if points.size]
+    aabb_trace, aabb_points = _line_set_trace(
+        aabb_line_set,
+        name="AABB",
+        fallback_color="rgb(20,170,70)",
+        width=5,
+    )
+    obb_trace, obb_points = _line_set_trace(
+        obb_line_set,
+        name="OBB",
+        fallback_color="rgb(40,85,230)",
+        width=5,
+    )
+    if aabb_trace is not None:
+        fig.add_trace(aabb_trace)
+    if obb_trace is not None:
+        fig.add_trace(obb_trace)
+    if aabb_points.size:
+        scene_parts.append(aabb_points)
+    if obb_points.size:
+        scene_parts.append(obb_points)
+
+    scene_points = np.vstack(scene_parts) if scene_parts else np.empty((0, 3), dtype=float)
+    fig.update_layout(
+        title=title,
+        template="plotly_white",
+        scene=_build_scene(scene_points),
+        margin={"l": 0, "r": 0, "t": 45, "b": 0},
+        legend={
+            "orientation": "h",
+            "yanchor": "bottom",
+            "y": 1.02,
+            "xanchor": "right",
+            "x": 1,
+        },
+    )
+    return fig
+
+
 def _auto_keypoint_sphere_radius(
     points: np.ndarray,
 ) -> float:

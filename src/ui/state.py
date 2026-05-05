@@ -48,6 +48,7 @@ def init_state() -> None:
         "plane_inlier_cloud": None,
         "plane_outlier_cloud": None,
         "plane_model": None,
+        "plane_show_bounding_boxes": False,
         "line_inlier_cloud": None,
         "line_outlier_cloud": None,
         "line_direction": None,
@@ -216,6 +217,7 @@ def clear_analysis_state() -> None:
     st.session_state.plane_inlier_cloud = None
     st.session_state.plane_outlier_cloud = None
     st.session_state.plane_model = None
+    st.session_state.plane_show_bounding_boxes = False
     st.session_state.line_inlier_cloud = None
     st.session_state.line_outlier_cloud = None
     st.session_state.line_direction = None

@@ -152,6 +152,8 @@ def _required_source_imports(step: dict[str, Any]) -> set[str]:
     if op == "run_plane_segmentation":
         if params.get("method") == "pca_lsq":
             return {"run_plane_least_squares_pca"}
+        if params.get("method") == "svd_lsq":
+            return {"run_plane_least_squares_svd"}
         return {"run_plane_segmentation"}
     if op in {
         "run_region_growing_segmentation_select_non_noise",
@@ -300,13 +302,21 @@ def _emit_source_step(step: dict[str, Any]) -> list[str]:
                 "current, "
                 f"distance_threshold={_literal(params.get('distance_threshold'))})"
             )
+        elif params.get("method") == "svd_lsq":
+            lines.append(
+                "    _plane_result = run_plane_least_squares_svd("
+                "current, "
+                f"distance_threshold={_literal(params.get('distance_threshold'))})"
+            )
         else:
             lines.append(
                 "    _plane_result = run_plane_segmentation("
                 "current, "
                 f"distance_threshold={_literal(params.get('distance_threshold'))}, "
                 f"ransac_n={_literal(params.get('ransac_n'))}, "
-                f"num_iterations={_literal(params.get('num_iterations'))})"
+                f"num_iterations={_literal(params.get('num_iterations'))}, "
+                f"method={_literal('pyransac3d' if params.get('method') == 'pyransac3d' else 'open3d')}, "
+                f"random_seed={_literal(params.get('random_seed', 42))})"
             )
         lines.append("    current = _plane_result.inlier_cloud")
     elif op == "run_plane_least_squares_pca":

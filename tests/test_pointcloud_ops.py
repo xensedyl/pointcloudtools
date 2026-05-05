@@ -322,6 +322,35 @@ def test_build_workflow_script_supports_circle3d_fit() -> None:
     assert "pcutils." not in script
 
 
+def test_build_workflow_script_supports_pyransac3d_plane_fit() -> None:
+    script = build_workflow_script(
+        [
+            {
+                "category": "source",
+                "op": "run_plane_segmentation",
+                "title": "平面拟合（PyRANSAC3D，更新为平面内点）",
+                "params": {
+                    "method": "pyransac3d",
+                    "distance_threshold": 0.01,
+                    "ransac_n": 3,
+                    "num_iterations": 100,
+                    "random_seed": 5,
+                    "select": "inlier",
+                },
+            }
+        ]
+    )
+
+    assert "from utils import (" in script
+    assert "    run_plane_segmentation," in script
+    assert "run_plane_segmentation(" in script
+    assert 'method="pyransac3d"' in script
+    assert "random_seed=5" in script
+    assert "current = _plane_result.inlier_cloud" in script
+    assert "    run_multi_plane_segmentation," not in script
+    assert "pcutils." not in script
+
+
 def test_build_workflow_script_supports_circle3d_ransac() -> None:
     script = build_workflow_script(
         [
@@ -740,6 +769,24 @@ def test_plane_segmentation_returns_inlier_subset() -> None:
         distance_threshold=1e-6,
         ransac_n=3,
         num_iterations=100,
+    )
+
+    assert result.inlier_indices.shape[0] == len(cloud.points)
+    assert len(result.inlier_cloud.points) == len(cloud.points)
+    assert len(result.outlier_cloud.points) == 0
+    assert np.isclose(abs(result.plane_model[2]), 1.0, atol=1e-6)
+
+
+def test_plane_segmentation_pyransac3d_returns_inlier_subset() -> None:
+    cloud = _build_planar_cloud(grid_size=12, z_value=0.0)
+
+    result = run_plane_segmentation(
+        cloud,
+        method="pyransac3d",
+        distance_threshold=1e-6,
+        ransac_n=3,
+        num_iterations=100,
+        random_seed=0,
     )
 
     assert result.inlier_indices.shape[0] == len(cloud.points)

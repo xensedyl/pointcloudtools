@@ -2,11 +2,13 @@
 from __future__ import annotations
 
 import numpy as np
+import open3d as o3d
 import streamlit as st
 
 from utils import (
     build_circle3d_fit_figure,
     build_line_fit_figure,
+    build_plane_bounding_boxes_figure,
     build_plane_fit_figure,
     build_point_cloud_figure,
     build_quadric_surface_fit_figure,
@@ -74,6 +76,15 @@ def _build_selected_region_cloud(source_cloud, labels: np.ndarray, selected_regi
     return source_cloud.select_by_index(selected_indices.tolist()), selected_indices
 
 
+def _line_set_from_box(box, color: tuple[float, float, float]) -> o3d.geometry.LineSet:
+    if isinstance(box, o3d.geometry.OrientedBoundingBox):
+        line_set = o3d.geometry.LineSet.create_from_oriented_bounding_box(box)
+    else:
+        line_set = o3d.geometry.LineSet.create_from_axis_aligned_bounding_box(box)
+    line_set.paint_uniform_color(color)
+    return line_set
+
+
 def _render_plane_fit_module() -> None:
     source_current = st.session_state.source_current
     if source_current is None:
@@ -82,16 +93,21 @@ def _render_plane_fit_module() -> None:
 
     method = st.selectbox(
         "平面拟合方法",
-        options=["ransac", "pca_lsq", "svd_lsq"],
+        options=["ransac", "pyransac3d", "pca_lsq", "svd_lsq"],
         format_func=lambda x: (
-            "RANSAC 平面分割"
+            "Open3D 内置 RANSAC 平面分割"
             if x == "ransac"
-            else ("PCA 最小二乘平面拟合" if x == "pca_lsq" else "SVD 最小二乘平面拟合")
+            else (
+                "PyRANSAC3D RANSAC 平面分割"
+                if x == "pyransac3d"
+                else ("PCA 最小二乘平面拟合" if x == "pca_lsq" else "SVD 最小二乘平面拟合")
+            )
         ),
         key="plane_fit_method",
     )
     st.caption(
-        "RANSAC 适合含离群点场景；PCA/SVD 最小二乘适合单主平面且噪声较小场景。"
+        "Open3D RANSAC 调用 `segment_plane()`；PyRANSAC3D RANSAC 调用 `Plane.fit(points, thresh, maxIteration)`；"
+        "PCA/SVD 最小二乘适合单主平面且噪声较小场景。"
     )
 
     distance_threshold = st.number_input(
@@ -103,27 +119,42 @@ def _render_plane_fit_module() -> None:
         format=UI_FLOAT_FORMAT,
         key="plane_distance_threshold",
     )
-    if method == "ransac":
-        ransac_n = st.number_input("ransac_n", min_value=3, max_value=64, value=3)
+    if method in {"ransac", "pyransac3d"}:
+        if method == "ransac":
+            ransac_n = st.number_input("ransac_n", min_value=3, max_value=64, value=3)
+            st.caption("ransac_n：Open3D 每次随机采样用于估计平面的点数。PyRANSAC3D 平面拟合固定按三点采样，不需要该参数。")
+        else:
+            ransac_n = 3
         num_iterations = st.number_input(
             "迭代次数",
-            min_value=10,
+            min_value=1,
             max_value=200000000,
             value=1000,
             step=10,
         )
+        random_seed = st.number_input(
+            "随机种子",
+            min_value=0,
+            max_value=2147483647,
+            value=42,
+            key="plane_random_seed",
+        )
+        st.caption("随机种子：用于 PyRANSAC3D 平面拟合的随机采样复现；Open3D 内置 RANSAC 不保证完全受该参数控制。")
     else:
         ransac_n = 3
         num_iterations = 0
+        random_seed = 42
 
     if st.button("计算平面拟合", use_container_width=True, key="btn_run_plane_fit"):
         try:
-            if method == "ransac":
+            if method in {"ransac", "pyransac3d"}:
                 result = run_plane_segmentation(
                     source_current,
                     distance_threshold=float(distance_threshold),
                     ransac_n=int(ransac_n),
                     num_iterations=int(num_iterations),
+                    method="pyransac3d" if method == "pyransac3d" else "open3d",
+                    random_seed=int(random_seed),
                 )
             elif method == "pca_lsq":
                 result = run_plane_least_squares_pca(
@@ -141,10 +172,20 @@ def _render_plane_fit_module() -> None:
             st.session_state.plane_model = result.plane_model
             st.session_state.plane_inlier_cloud = result.inlier_cloud
             st.session_state.plane_outlier_cloud = result.outlier_cloud
+            st.session_state.plane_show_bounding_boxes = False
 
             a, b, c, d = result.plane_model.tolist()
+            method_name = (
+                "Open3D RANSAC"
+                if method == "ransac"
+                else (
+                    "PyRANSAC3D RANSAC"
+                    if method == "pyransac3d"
+                    else ("PCA最小二乘" if method == "pca_lsq" else "SVD最小二乘")
+                )
+            )
             st.success(
-                f"平面拟合完成 ({'RANSAC' if method == 'ransac' else ('PCA最小二乘' if method == 'pca_lsq' else 'SVD最小二乘')}): "
+                f"平面拟合完成 ({method_name}): "
                 f"inlier_ratio={result.inlier_ratio * 100:.2f}% "
                 f"| 模型: {a:.5f}x + {b:.5f}y + {c:.5f}z + {d:.5f} = 0"
             )
@@ -161,6 +202,41 @@ def _render_plane_fit_module() -> None:
             ),
             use_container_width=True,
         )
+
+        if st.button(
+            "显示/隐藏平面点云 AABB/OBB 包围盒",
+            use_container_width=True,
+            key="btn_toggle_plane_bounding_boxes",
+        ):
+            st.session_state.plane_show_bounding_boxes = not bool(
+                st.session_state.get("plane_show_bounding_boxes", False)
+            )
+            st.rerun()
+
+        if st.session_state.get("plane_show_bounding_boxes", False):
+            try:
+                plane_aabb = inlier_cloud.get_axis_aligned_bounding_box()
+                plane_obb = inlier_cloud.get_oriented_bounding_box(robust=True)
+                plane_aabb_line_set = _line_set_from_box(plane_aabb, (0.0, 1.0, 0.0))
+                plane_obb_line_set = _line_set_from_box(plane_obb, (0.0, 0.0, 1.0))
+                st.plotly_chart(
+                    build_plane_bounding_boxes_figure(
+                        source_cloud=source_current,
+                        plane_cloud=inlier_cloud,
+                        aabb_line_set=plane_aabb_line_set,
+                        obb_line_set=plane_obb_line_set,
+                        title="平面内点包围盒（红色=平面点，绿色=AABB，蓝色=OBB）",
+                    ),
+                    use_container_width=True,
+                )
+                st.caption(
+                    "AABB 中心: "
+                    + np.array2string(np.asarray(plane_aabb.get_center()), precision=6, separator=", ")
+                    + " | OBB 中心: "
+                    + np.array2string(np.asarray(plane_obb.get_center()), precision=6, separator=", ")
+                )
+            except RuntimeError as exc:
+                st.warning(f"平面包围盒计算失败: {exc}")
 
         st.markdown("**更新当前点云**")
         if st.button("应用平面内点到当前点云", use_container_width=True, key="btn_apply_plane_fit"):
@@ -183,6 +259,9 @@ def _render_plane_fit_module() -> None:
                 params={
                     "method": str(method),
                     "distance_threshold": float(distance_threshold),
+                    "ransac_n": int(ransac_n),
+                    "num_iterations": int(num_iterations),
+                    "random_seed": int(random_seed),
                     "select": "inlier",
                 },
                 success_message="已将平面内点应用到当前点云。",

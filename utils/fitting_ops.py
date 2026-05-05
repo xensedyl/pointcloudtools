@@ -118,22 +118,36 @@ def run_plane_segmentation(
     distance_threshold: float,
     ransac_n: int,
     num_iterations: int,
+    method: str = "open3d",
+    random_seed: int = 42,
 ) -> PlaneFitResult:
+    supported_methods = {"open3d", "pyransac3d"}
     if point_cloud.is_empty():
         raise ValueError("Point cloud is empty.")
 
     if distance_threshold <= 0:
         raise ValueError("distance_threshold must be > 0")
-    if ransac_n < 3:
+    if method not in supported_methods:
+        raise ValueError("method must be one of: open3d, pyransac3d")
+    if method == "open3d" and ransac_n < 3:
         raise ValueError("ransac_n must be >= 3")
     if num_iterations < 1:
         raise ValueError("num_iterations must be >= 1")
 
-    plane_model, inliers = point_cloud.segment_plane(
-        distance_threshold=distance_threshold,
-        ransac_n=ransac_n,
-        num_iterations=num_iterations,
-    )
+    if method == "pyransac3d":
+        points = np.asarray(point_cloud.points, dtype=np.float64)
+        plane_model, inliers = _fit_plane_pyransac3d(
+            points,
+            distance_threshold=distance_threshold,
+            num_iterations=num_iterations,
+            random_seed=random_seed,
+        )
+    else:
+        plane_model, inliers = point_cloud.segment_plane(
+            distance_threshold=distance_threshold,
+            ransac_n=ransac_n,
+            num_iterations=num_iterations,
+        )
 
     if len(inliers) == 0:
         raise ValueError("No plane detected. Try increasing distance_threshold.")
