@@ -35,6 +35,7 @@ from utils.registration_ops import (
     run_fast_global_registration,
     run_gicp_registration,
     run_gm_point_to_plane_icp_registration,
+    run_huber_point_to_plane_icp_registration,
     run_icp_registration,
     run_l1_point_to_plane_icp_registration,
     run_pca_coarse_registration,
@@ -400,6 +401,23 @@ def test_gm_point_to_plane_icp_rejects_invalid_sigma() -> None:
         assert "loss_scale" in str(exc)
     else:
         raise AssertionError("Expected ValueError for invalid GM sigma.")
+
+
+def test_huber_point_to_plane_icp_rejects_invalid_sigma() -> None:
+    cloud = _build_planar_cloud(grid_size=3, z_value=0.0)
+
+    try:
+        run_huber_point_to_plane_icp_registration(
+            source=cloud,
+            target=cloud,
+            max_correspondence_distance=0.1,
+            max_iteration=1,
+            sigma=0.0,
+        )
+    except ValueError as exc:
+        assert "loss_scale" in str(exc)
+    else:
+        raise AssertionError("Expected ValueError for invalid Huber sigma.")
 
 
 def test_gicp_rejects_invalid_parameters() -> None:
@@ -817,6 +835,33 @@ def test_build_workflow_script_supports_gm_point_to_plane_icp_registration() -> 
     assert "from utils import (" in script
     assert "    run_gm_point_to_plane_icp_registration," in script
     assert "run_gm_point_to_plane_icp_registration(" in script
+    assert "sigma=0.5" in script
+    assert "run_icp_registration(" not in script
+    assert "current = registration_result.transformed_source" in script
+    assert "pcutils." not in script
+
+
+def test_build_workflow_script_supports_huber_point_to_plane_icp_registration() -> None:
+    script = build_workflow_script(
+        [
+            {
+                "category": "registration",
+                "op": "run_huber_point_to_plane_icp_registration",
+                "title": "Huber 加权点到面 ICP（应用到当前点云）",
+                "params": {
+                    "max_correspondence_distance": 0.5,
+                    "max_iteration": 30,
+                    "sigma": 0.5,
+                    "initial_transform": "identity",
+                    "apply_to_current": True,
+                },
+            }
+        ]
+    )
+
+    assert "from utils import (" in script
+    assert "    run_huber_point_to_plane_icp_registration," in script
+    assert "run_huber_point_to_plane_icp_registration(" in script
     assert "sigma=0.5" in script
     assert "run_icp_registration(" not in script
     assert "current = registration_result.transformed_source" in script
