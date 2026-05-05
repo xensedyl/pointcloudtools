@@ -100,6 +100,19 @@ class NormalAngleKeypointResult:
     angle_threshold_deg: float
 
 
+@dataclass(slots=True)
+class FPFHFeatureResult:
+    feature: o3d.pipelines.registration.Feature
+    data: np.ndarray
+    normal_cloud: o3d.geometry.PointCloud
+    dimension: int
+    num_points: int
+    normal_radius: float
+    normal_max_nn: int
+    feature_radius: float
+    feature_max_nn: int
+
+
 _BOX_EDGE_INDICES = np.asarray(
     [
         [0, 1],
@@ -394,6 +407,54 @@ def run_surface_curvature(
         curvature=curvature,
         colored_cloud=curvature_cloud,
         valid_ratio=valid_ratio,
+    )
+
+
+def run_fpfh_feature(
+    point_cloud: o3d.geometry.PointCloud,
+    *,
+    normal_radius: float = 0.01,
+    normal_max_nn: int = 30,
+    feature_radius: float = 0.02,
+    feature_max_nn: int = 100,
+) -> FPFHFeatureResult:
+    if point_cloud.is_empty():
+        raise ValueError("Point cloud is empty.")
+    if normal_radius <= 0:
+        raise ValueError("normal_radius must be > 0")
+    if feature_radius <= 0:
+        raise ValueError("feature_radius must be > 0")
+    if normal_max_nn < 3:
+        raise ValueError("normal_max_nn must be >= 3")
+    if feature_max_nn < 3:
+        raise ValueError("feature_max_nn must be >= 3")
+
+    normal_cloud = clone_point_cloud(point_cloud)
+    normal_cloud.estimate_normals(
+        search_param=o3d.geometry.KDTreeSearchParamHybrid(
+            radius=float(normal_radius),
+            max_nn=int(normal_max_nn),
+        )
+    )
+    feature = o3d.pipelines.registration.compute_fpfh_feature(
+        normal_cloud,
+        o3d.geometry.KDTreeSearchParamHybrid(
+            radius=float(feature_radius),
+            max_nn=int(feature_max_nn),
+        ),
+    )
+    data = np.asarray(feature.data, dtype=np.float64)
+
+    return FPFHFeatureResult(
+        feature=feature,
+        data=data,
+        normal_cloud=normal_cloud,
+        dimension=int(data.shape[0]),
+        num_points=int(data.shape[1]) if data.ndim == 2 else 0,
+        normal_radius=float(normal_radius),
+        normal_max_nn=int(normal_max_nn),
+        feature_radius=float(feature_radius),
+        feature_max_nn=int(feature_max_nn),
     )
 
 

@@ -101,6 +101,14 @@ def init_state() -> None:
         "curvature_segmented_cloud": None,
         "curvature_selected_cloud": None,
         "curvature_selected_ratio": None,
+        "fpfh_feature_data": None,
+        "fpfh_normal_cloud": None,
+        "fpfh_dimension": None,
+        "fpfh_num_points": None,
+        "fpfh_last_normal_radius": None,
+        "fpfh_last_normal_max_nn": None,
+        "fpfh_last_feature_radius": None,
+        "fpfh_last_feature_max_nn": None,
         "iss_keypoint_cloud": None,
         "iss_highlighted_cloud": None,
         "iss_keypoint_indices": None,
@@ -282,6 +290,14 @@ def clear_analysis_state() -> None:
     st.session_state.curvature_segmented_cloud = None
     st.session_state.curvature_selected_cloud = None
     st.session_state.curvature_selected_ratio = None
+    st.session_state.fpfh_feature_data = None
+    st.session_state.fpfh_normal_cloud = None
+    st.session_state.fpfh_dimension = None
+    st.session_state.fpfh_num_points = None
+    st.session_state.fpfh_last_normal_radius = None
+    st.session_state.fpfh_last_normal_max_nn = None
+    st.session_state.fpfh_last_feature_radius = None
+    st.session_state.fpfh_last_feature_max_nn = None
     st.session_state.iss_keypoint_cloud = None
     st.session_state.iss_highlighted_cloud = None
     st.session_state.iss_keypoint_indices = None

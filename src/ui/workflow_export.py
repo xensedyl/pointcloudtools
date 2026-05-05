@@ -143,6 +143,7 @@ def _required_source_imports(step: dict[str, Any]) -> set[str]:
         "run_quadric_surface_fitting",
         "run_normal_estimation",
         "run_bounding_boxes",
+        "run_fpfh_feature",
         "run_iss_keypoints",
         "run_normal_angle_keypoints",
     }
@@ -540,6 +541,15 @@ def _emit_source_step(step: dict[str, Any]) -> list[str]:
         lines.append("    current = _convex_hull_result.hull_interior_cloud")
     elif op == "run_bounding_boxes":
         lines.append("    _bounding_box_result = run_bounding_boxes(current)")
+    elif op == "run_fpfh_feature":
+        lines.append(
+            "    _fpfh_result = run_fpfh_feature("
+            "current, "
+            f"normal_radius={_literal(params.get('normal_radius'))}, "
+            f"normal_max_nn={_literal(params.get('normal_max_nn'))}, "
+            f"feature_radius={_literal(params.get('feature_radius'))}, "
+            f"feature_max_nn={_literal(params.get('feature_max_nn'))})"
+        )
     elif op == "run_iss_keypoints":
         lines.append(
             "    _iss_result = run_iss_keypoints("

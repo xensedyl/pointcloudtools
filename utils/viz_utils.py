@@ -670,6 +670,101 @@ def build_registration_figure(
     return fig
 
 
+def build_registration_correspondence_figure(
+    source: o3d.geometry.PointCloud,
+    target: o3d.geometry.PointCloud,
+    title: str,
+    max_points: int | None = DEFAULT_MAX_POINTS,
+    max_correspondences: int = 500,
+) -> go.Figure:
+    source_points, _ = _extract_points_and_colors(
+        point_cloud=source,
+        max_points=max_points,
+        fallback_color=(0.0, 0.45, 0.9),
+    )
+    target_points, _ = _extract_points_and_colors(
+        point_cloud=target,
+        max_points=max_points,
+        fallback_color=(0.95, 0.2, 0.2),
+    )
+
+    fig = go.Figure()
+    if source_points.shape[0] > 0:
+        fig.add_trace(
+            go.Scatter3d(
+                x=source_points[:, 0],
+                y=source_points[:, 1],
+                z=source_points[:, 2],
+                mode="markers",
+                marker={"size": DEFAULT_MARKER_SIZE, "opacity": 0.85, "color": "rgb(52,114,235)"},
+                name="Source",
+            )
+        )
+    if target_points.shape[0] > 0:
+        fig.add_trace(
+            go.Scatter3d(
+                x=target_points[:, 0],
+                y=target_points[:, 1],
+                z=target_points[:, 2],
+                mode="markers",
+                marker={"size": DEFAULT_MARKER_SIZE, "opacity": 0.85, "color": "rgb(227,78,78)"},
+                name="Target",
+            )
+        )
+
+    line_scene_points = []
+    if source_points.shape[0] > 0 and target_points.shape[0] > 0 and max_correspondences > 0:
+        source_cloud = o3d.geometry.PointCloud()
+        source_cloud.points = o3d.utility.Vector3dVector(source_points)
+        kdtree = o3d.geometry.KDTreeFlann(source_cloud)
+        target_indices = _sample_indices(target_points.shape[0], int(max_correspondences))
+
+        x_lines: list[float | None] = []
+        y_lines: list[float | None] = []
+        z_lines: list[float | None] = []
+        for target_idx in target_indices:
+            _, nn_indices, _ = kdtree.search_knn_vector_3d(target_points[target_idx], 1)
+            if not nn_indices:
+                continue
+            start = source_points[int(nn_indices[0])]
+            end = target_points[int(target_idx)]
+            x_lines.extend([float(start[0]), float(end[0]), None])
+            y_lines.extend([float(start[1]), float(end[1]), None])
+            z_lines.extend([float(start[2]), float(end[2]), None])
+            line_scene_points.extend([start, end])
+
+        if x_lines:
+            fig.add_trace(
+                go.Scatter3d(
+                    x=x_lines,
+                    y=y_lines,
+                    z=z_lines,
+                    mode="lines",
+                    line={"width": 2, "color": "rgb(220,38,38)"},
+                    name="Correspondences",
+                )
+            )
+
+    scene_points = np.vstack([source_points, target_points]) if target_points.size else source_points
+    if line_scene_points:
+        scene_points = np.vstack([scene_points, np.asarray(line_scene_points, dtype=np.float64)])
+
+    fig.update_layout(
+        title=title,
+        template="plotly_white",
+        scene=_build_scene(scene_points),
+        margin={"l": 0, "r": 0, "t": 45, "b": 0},
+        legend={
+            "orientation": "h",
+            "yanchor": "bottom",
+            "y": 1.02,
+            "xanchor": "right",
+            "x": 1,
+        },
+    )
+    return fig
+
+
 def build_plane_fit_figure(
     source_cloud: o3d.geometry.PointCloud,
     inlier_cloud: o3d.geometry.PointCloud,

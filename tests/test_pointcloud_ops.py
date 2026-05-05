@@ -18,6 +18,7 @@ from utils.filter_ops import (
 from utils.feature_ops import (
     run_bounding_boxes,
     run_convex_hull,
+    run_fpfh_feature,
     run_iss_keypoints,
     run_normal_angle_keypoints,
     run_normal_estimation,
@@ -25,6 +26,7 @@ from utils.feature_ops import (
 )
 from utils.io_utils import load_point_cloud_from_upload, point_cloud_to_bytes
 from utils.io_utils import point_clouds_to_zip_bytes
+from utils.viz_utils import build_registration_correspondence_figure
 from src.ui.workflow_export import build_workflow_script
 from src.ui.tabs_export import _sanitize_export_filename, _sanitize_export_stem
 from utils.registration_ops import (
@@ -415,6 +417,31 @@ def test_corresponding_points_svd_registration_rejects_mismatched_counts() -> No
         raise AssertionError("Expected ValueError for mismatched corresponding point counts.")
 
 
+def test_registration_correspondence_figure_contains_line_trace() -> None:
+    source = _build_point_cloud(
+        np.array(
+            [
+                [0.0, 0.0, 0.0],
+                [1.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0],
+            ],
+            dtype=float,
+        )
+    )
+    target = _build_point_cloud(np.asarray(source.points) + np.array([0.1, 0.0, 0.0]))
+
+    fig = build_registration_correspondence_figure(
+        source,
+        target,
+        "Correspondences",
+        max_correspondences=2,
+    )
+
+    line_traces = [trace for trace in fig.data if getattr(trace, "mode", None) == "lines"]
+    assert len(line_traces) == 1
+    assert line_traces[0].name == "Correspondences"
+
+
 def test_build_workflow_script_supports_selected_region_growing_regions() -> None:
     script = build_workflow_script(
         [
@@ -465,6 +492,32 @@ def test_build_workflow_script_supports_circle3d_fit() -> None:
     assert "run_circle3d_nonlinear_least_squares(" in script
     assert "current = _circle3d_result.inlier_cloud" in script
     assert "    run_sphere_least_squares," not in script
+    assert "pcutils." not in script
+
+
+def test_build_workflow_script_supports_fpfh_feature() -> None:
+    script = build_workflow_script(
+        [
+            {
+                "category": "source",
+                "op": "run_fpfh_feature",
+                "title": "FPFH 特征计算",
+                "params": {
+                    "normal_radius": 0.01,
+                    "normal_max_nn": 30,
+                    "feature_radius": 0.02,
+                    "feature_max_nn": 100,
+                },
+            }
+        ]
+    )
+
+    assert "from utils import (" in script
+    assert "    run_fpfh_feature," in script
+    assert "run_fpfh_feature(" in script
+    assert "normal_radius=0.01" in script
+    assert "feature_radius=0.02" in script
+    assert "current = _fpfh_result" not in script
     assert "pcutils." not in script
 
 
@@ -790,6 +843,25 @@ def test_normal_estimation_output_size_and_unit_vectors() -> None:
     valid_normals = result.normals[np.linalg.norm(result.normals, axis=1) > 0]
     assert valid_normals.shape[0] > 0
     assert np.allclose(np.linalg.norm(valid_normals, axis=1), 1.0, atol=1e-6)
+
+
+def test_fpfh_feature_returns_33_dimensional_descriptors() -> None:
+    rng = np.random.default_rng(2026)
+    points = rng.uniform(low=-0.5, high=0.5, size=(120, 3))
+    cloud = _build_point_cloud(points)
+
+    result = run_fpfh_feature(
+        cloud,
+        normal_radius=0.35,
+        normal_max_nn=30,
+        feature_radius=0.45,
+        feature_max_nn=60,
+    )
+
+    assert result.dimension == 33
+    assert result.num_points == len(cloud.points)
+    assert result.data.shape == (33, len(cloud.points))
+    assert result.normal_cloud.has_normals()
 
 
 def test_normal_estimation_aligns_with_reference_direction() -> None:

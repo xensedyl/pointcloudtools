@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import numpy as np
 import open3d as o3d
+import plotly.graph_objects as go
 import streamlit as st
 
 from utils import (
@@ -14,6 +15,7 @@ from utils import (
     clone_point_cloud,
     run_bounding_boxes,
     run_convex_hull,
+    run_fpfh_feature,
     run_iss_keypoints,
     run_normal_angle_keypoints,
     run_normal_estimation,
@@ -675,6 +677,161 @@ def _render_bounding_box_module(source_current: o3d.geometry.PointCloud) -> None
     )
 
 
+def _render_fpfh_module(source_current: o3d.geometry.PointCloud) -> None:
+    st.markdown("### FPFH 特征")
+    st.info(
+        "FPFH（Fast Point Feature Histogram，快速点特征直方图）是一种局部几何描述子。"
+        "算法流程：先在法线搜索半径内估计每个点的法线，再在特征搜索半径内统计邻域几何关系，"
+        "最终为每个点生成 33 维特征。FPFH 常用于粗配准、特征匹配和点云识别。\n\n"
+        "参数理解：法线搜索半径用于估计局部表面方向；特征搜索半径用于决定描述子统计的邻域范围。"
+        "通常特征搜索半径应大于法线搜索半径。半径过小会导致特征不稳定，半径过大会削弱局部细节。"
+    )
+
+    normal_radius = st.number_input(
+        "法线搜索半径",
+        min_value=0.00000001,
+        max_value=1000.0,
+        value=0.01,
+        step=0.0001,
+        format=UI_FLOAT_FORMAT,
+        key="fpfh_normal_radius",
+    )
+    normal_max_nn = st.number_input(
+        "法线最大邻域点数",
+        min_value=3,
+        max_value=2000000,
+        value=30,
+        step=1,
+        key="fpfh_normal_max_nn",
+    )
+    feature_radius = st.number_input(
+        "FPFH 特征搜索半径",
+        min_value=0.00000001,
+        max_value=1000.0,
+        value=0.02,
+        step=0.0001,
+        format=UI_FLOAT_FORMAT,
+        key="fpfh_feature_radius",
+    )
+    feature_max_nn = st.number_input(
+        "FPFH 特征最大邻域点数",
+        min_value=3,
+        max_value=2000000,
+        value=100,
+        step=1,
+        key="fpfh_feature_max_nn",
+    )
+
+    if feature_radius < normal_radius:
+        st.warning("FPFH 特征搜索半径通常建议大于或等于法线搜索半径。")
+
+    if st.button("计算 FPFH 特征", use_container_width=True, key="btn_run_fpfh_feature"):
+        try:
+            result = run_fpfh_feature(
+                source_current,
+                normal_radius=float(normal_radius),
+                normal_max_nn=int(normal_max_nn),
+                feature_radius=float(feature_radius),
+                feature_max_nn=int(feature_max_nn),
+            )
+        except ValueError as exc:
+            st.error(f"FPFH 特征计算失败: {exc}")
+        else:
+            st.session_state.fpfh_feature_data = result.data
+            st.session_state.fpfh_normal_cloud = result.normal_cloud
+            st.session_state.fpfh_dimension = result.dimension
+            st.session_state.fpfh_num_points = result.num_points
+            st.session_state.fpfh_last_normal_radius = result.normal_radius
+            st.session_state.fpfh_last_normal_max_nn = result.normal_max_nn
+            st.session_state.fpfh_last_feature_radius = result.feature_radius
+            st.session_state.fpfh_last_feature_max_nn = result.feature_max_nn
+            record_workflow_step(
+                category="source",
+                op="run_fpfh_feature",
+                title="FPFH 特征计算",
+                params={
+                    "normal_radius": float(normal_radius),
+                    "normal_max_nn": int(normal_max_nn),
+                    "feature_radius": float(feature_radius),
+                    "feature_max_nn": int(feature_max_nn),
+                },
+            )
+            st.success(
+                f"FPFH 特征计算完成: 维度={result.dimension}, 点数={result.num_points}"
+            )
+
+    data = st.session_state.fpfh_feature_data
+    if data is None:
+        return
+
+    data = np.asarray(data, dtype=np.float64)
+    st.metric("FPFH 特征维度", int(st.session_state.fpfh_dimension or data.shape[0]))
+    st.metric("FPFH 点数", int(st.session_state.fpfh_num_points or data.shape[1]))
+    st.caption("Open3D FPFH 特征矩阵形状为 (33, N)，每一列对应一个点的 33 维 FPFH 描述子。")
+
+    bins = np.arange(data.shape[0])
+    mean_hist = np.mean(data, axis=1)
+    fig_mean = go.Figure(
+        data=[
+            go.Bar(
+                x=bins,
+                y=mean_hist,
+                marker_color="#2563eb",
+                hovertemplate="维度 %{x}<br>平均值 %{y:.6f}<extra></extra>",
+            )
+        ]
+    )
+    fig_mean.update_layout(
+        title="FPFH 平均直方图（所有点）",
+        xaxis_title="FPFH 维度索引（0-32）",
+        yaxis_title="平均特征值",
+        template="plotly_white",
+        height=360,
+        margin={"l": 20, "r": 20, "t": 50, "b": 20},
+    )
+    st.plotly_chart(fig_mean, use_container_width=True)
+
+    selected_point_index = int(
+        st.number_input(
+            "单点 FPFH 直方图点索引",
+            min_value=0,
+            max_value=max(0, data.shape[1] - 1),
+            value=0,
+            step=1,
+            key="fpfh_hist_point_index",
+        )
+    )
+    point_hist = data[:, selected_point_index]
+    fig_point = go.Figure(
+        data=[
+            go.Bar(
+                x=bins,
+                y=point_hist,
+                marker_color="#dc2626",
+                hovertemplate="维度 %{x}<br>特征值 %{y:.6f}<extra></extra>",
+            )
+        ]
+    )
+    fig_point.update_layout(
+        title=f"点 {selected_point_index} 的 FPFH 直方图",
+        xaxis_title="FPFH 维度索引（0-32）",
+        yaxis_title="特征值",
+        template="plotly_white",
+        height=360,
+        margin={"l": 20, "r": 20, "t": 50, "b": 20},
+    )
+    st.plotly_chart(fig_point, use_container_width=True)
+
+    preview_cols = min(5, data.shape[1])
+    if preview_cols > 0:
+        preview = np.round(data[:, :preview_cols], 6)
+        st.write(f"前 {preview_cols} 个点的 FPFH 特征预览")
+        st.dataframe(
+            {f"点{i}": preview[:, i] for i in range(preview_cols)},
+            use_container_width=True,
+        )
+
+
 def _render_iss_module(source_current: o3d.geometry.PointCloud) -> None:
     st.markdown("### ISS 关键点")
     st.caption("使用 ISS 算法提取点云关键点，并高亮显示关键点位置。")
@@ -962,8 +1119,8 @@ def render_feature_tab() -> None:
         st.info("请先加载源点云。")
         return
 
-    normal_tab, curvature_tab, hull_tab, bbox_tab, iss_tab, normal_angle_tab = st.tabs(
-        ["法线", "曲率", "凸包", "包围盒", "ISS 关键点", "法向量夹角特征点"]
+    normal_tab, curvature_tab, hull_tab, bbox_tab, fpfh_tab, iss_tab, normal_angle_tab = st.tabs(
+        ["法线", "曲率", "凸包", "包围盒", "FPFH 特征", "ISS 关键点", "法向量夹角特征点"]
     )
 
     with normal_tab:
@@ -977,6 +1134,9 @@ def render_feature_tab() -> None:
 
     with bbox_tab:
         _render_bounding_box_module(source_current)
+
+    with fpfh_tab:
+        _render_fpfh_module(source_current)
 
     with iss_tab:
         _render_iss_module(source_current)

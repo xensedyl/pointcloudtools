@@ -5,6 +5,7 @@ import numpy as np
 import streamlit as st
 
 from utils import (
+    build_registration_correspondence_figure,
     build_registration_figure,
     clone_point_cloud,
     run_corresponding_points_svd_registration,
@@ -207,6 +208,32 @@ def _render_coarse_registration_module(source_current, target_cloud, suggested_v
             ),
             use_container_width=True,
         )
+        show_correspondences = st.checkbox(
+            "显示粗配准匹配点对连线",
+            value=False,
+            key="show_coarse_registration_correspondences",
+        )
+        if show_correspondences:
+            max_correspondences = int(
+                st.number_input(
+                    "粗配准最大连线数量",
+                    min_value=1,
+                    max_value=20000,
+                    value=500,
+                    step=50,
+                    key="coarse_registration_max_correspondences",
+                )
+            )
+            st.caption("连线为变换后 Source 与 Target 之间的最近邻匹配，仅用于可视化对应关系。")
+            st.plotly_chart(
+                build_registration_correspondence_figure(
+                    coarse_result.transformed_source,
+                    target_cloud,
+                    "粗配准匹配点对连线",
+                    max_correspondences=max_correspondences,
+                ),
+                use_container_width=True,
+            )
         st.info(
             "配准精度评价：fitness 表示阈值内对应点比例，inlier_rmse 是阈值内内点的均方根误差；"
             "RMSE 是变换后 Source 到 Target 的所有最近邻距离均方根，计算方式为 sqrt(mean(distance^2))。"
@@ -438,6 +465,32 @@ def _render_fine_registration_module(source_current, target_cloud, suggested_cor
             ),
             use_container_width=True,
         )
+        show_correspondences = st.checkbox(
+            "显示精配准匹配点对连线",
+            value=False,
+            key="show_fine_registration_correspondences",
+        )
+        if show_correspondences:
+            max_correspondences = int(
+                st.number_input(
+                    "精配准最大连线数量",
+                    min_value=1,
+                    max_value=20000,
+                    value=500,
+                    step=50,
+                    key="fine_registration_max_correspondences",
+                )
+            )
+            st.caption("连线为变换后 Source 与 Target 之间的最近邻匹配，仅用于可视化对应关系。")
+            st.plotly_chart(
+                build_registration_correspondence_figure(
+                    registered_source,
+                    target_cloud,
+                    "精配准匹配点对连线",
+                    max_correspondences=max_correspondences,
+                ),
+                use_container_width=True,
+            )
         st.info(
             "配准精度评价：fitness 表示阈值内对应点比例，inlier_rmse 是阈值内内点的均方根误差；"
             "RMSE 是变换后 Source 到 Target 的所有最近邻距离均方根，计算方式为 sqrt(mean(distance^2))。"
