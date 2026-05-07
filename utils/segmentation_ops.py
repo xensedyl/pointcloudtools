@@ -19,6 +19,7 @@ from typing import Literal
 import numpy as np
 import open3d as o3d
 
+from ._pct_backend import HAS_CPP_BACKEND, pct_core
 from .io_utils import clone_point_cloud
 
 
@@ -113,6 +114,11 @@ def run_dbscan_clustering(
         raise ValueError("eps must be > 0")
     if min_points < 1:
         raise ValueError("min_points must be >= 1")
+
+    if HAS_CPP_BACKEND:
+        result = pct_core.run_dbscan_clustering(point_cloud, float(eps), int(min_points))
+        labels = np.asarray(result.labels, dtype=np.int32)
+        return result.colored_cloud, labels, int(result.num_clusters)
 
     labels = np.asarray(
         point_cloud.cluster_dbscan(eps=eps, min_points=min_points, print_progress=False),

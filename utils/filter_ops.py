@@ -13,6 +13,8 @@ from typing import Literal
 import numpy as np
 import open3d as o3d
 
+from ._pct_backend import HAS_CPP_BACKEND, pct_core
+
 
 def _ensure_non_empty(point_cloud: o3d.geometry.PointCloud) -> None:
     if point_cloud.is_empty():
@@ -34,6 +36,9 @@ def apply_statistical_filter(
     if std_ratio <= 0:
         raise ValueError("std_ratio must be > 0")
 
+    if HAS_CPP_BACKEND:
+        return pct_core.apply_statistical_filter(point_cloud, int(nb_neighbors), float(std_ratio))
+
     filtered, _ = point_cloud.remove_statistical_outlier(
         nb_neighbors=nb_neighbors,
         std_ratio=std_ratio,
@@ -51,6 +56,9 @@ def apply_radius_filter(
         raise ValueError("nb_points must be >= 1")
     if radius <= 0:
         raise ValueError("radius must be > 0")
+
+    if HAS_CPP_BACKEND:
+        return pct_core.apply_radius_filter(point_cloud, int(nb_points), float(radius))
 
     filtered, _ = point_cloud.remove_radius_outlier(nb_points=nb_points, radius=radius)
     return filtered
@@ -188,6 +196,11 @@ def apply_pass_through_filter(
     if min_value >= max_value:
         raise ValueError("min_value must be smaller than max_value")
 
+    if HAS_CPP_BACKEND:
+        return pct_core.apply_pass_through_filter(
+            point_cloud, str(axis), float(min_value), float(max_value)
+        )
+
     axis_map = {"x": 0, "y": 1, "z": 2}
     axis_index = axis_map[axis]
 
@@ -223,6 +236,14 @@ def apply_axis_aligned_crop(
     if z_min >= z_max:
         raise ValueError("z_min must be smaller than z_max")
 
+    if HAS_CPP_BACKEND:
+        return pct_core.apply_axis_aligned_crop(
+            point_cloud,
+            float(x_min), float(x_max),
+            float(y_min), float(y_max),
+            float(z_min), float(z_max),
+        )
+
     points = np.asarray(point_cloud.points)
     mask = (
         (points[:, 0] >= x_min)
@@ -252,7 +273,10 @@ def apply_voxel_downsample(
     if voxel_size <= 0:
         raise ValueError("voxel_size must be > 0")
 
-    downsampled = point_cloud.voxel_down_sample(voxel_size=voxel_size)
+    if HAS_CPP_BACKEND:
+        downsampled = pct_core.apply_voxel_downsample(point_cloud, float(voxel_size))
+    else:
+        downsampled = point_cloud.voxel_down_sample(voxel_size=voxel_size)
     if downsampled.is_empty():
         raise ValueError("Voxel downsampling produced an empty cloud. Reduce voxel size.")
 
@@ -267,7 +291,10 @@ def apply_uniform_downsample(
     if every_k_points < 1:
         raise ValueError("every_k_points must be >= 1")
 
-    downsampled = point_cloud.uniform_down_sample(every_k_points=every_k_points)
+    if HAS_CPP_BACKEND:
+        downsampled = pct_core.apply_uniform_downsample(point_cloud, int(every_k_points))
+    else:
+        downsampled = point_cloud.uniform_down_sample(every_k_points=every_k_points)
     if downsampled.is_empty():
         raise ValueError("Uniform downsampling produced an empty cloud. Reduce k.")
 
@@ -282,7 +309,10 @@ def apply_random_downsample(
     if not (0 < sampling_ratio <= 1):
         raise ValueError("sampling_ratio must be in (0, 1]")
 
-    downsampled = point_cloud.random_down_sample(sampling_ratio=sampling_ratio)
+    if HAS_CPP_BACKEND:
+        downsampled = pct_core.apply_random_downsample(point_cloud, float(sampling_ratio))
+    else:
+        downsampled = point_cloud.random_down_sample(sampling_ratio=sampling_ratio)
     if downsampled.is_empty():
         raise ValueError("Random downsampling produced an empty cloud. Increase ratio.")
 

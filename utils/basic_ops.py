@@ -7,6 +7,7 @@ from typing import Literal
 import numpy as np
 import open3d as o3d
 
+from ._pct_backend import HAS_CPP_BACKEND, pct_core
 from .io_utils import clone_point_cloud
 
 CentroidMethod = Literal["open3d", "numpy_mean"]
@@ -102,6 +103,16 @@ def run_point_cloud_centroid(
     *,
     method: CentroidMethod = "open3d",
 ) -> PointCloudCentroidResult:
+    if HAS_CPP_BACKEND:
+        if point_cloud.is_empty():
+            raise ValueError("Point cloud is empty.")
+        cpp_result = pct_core.run_point_cloud_centroid(point_cloud, str(method))
+        return PointCloudCentroidResult(
+            center=np.asarray(cpp_result.center, dtype=np.float64).reshape(3),
+            method=method,
+            point_count=int(cpp_result.point_count),
+        )
+
     points = _validate_points(point_cloud)
     center = _compute_center(point_cloud, points, method=method)
 
@@ -132,6 +143,17 @@ def run_point_cloud_demean(
 
 
 def run_point_cloud_bounds(point_cloud: o3d.geometry.PointCloud) -> PointCloudBoundsResult:
+    if HAS_CPP_BACKEND:
+        if point_cloud.is_empty():
+            raise ValueError("Point cloud is empty.")
+        cpp_result = pct_core.run_point_cloud_bounds(point_cloud)
+        return PointCloudBoundsResult(
+            min_bound=np.asarray(cpp_result.min_bound, dtype=np.float64).reshape(3),
+            max_bound=np.asarray(cpp_result.max_bound, dtype=np.float64).reshape(3),
+            extent=np.asarray(cpp_result.extent, dtype=np.float64).reshape(3),
+            point_count=int(cpp_result.point_count),
+        )
+
     points = _validate_points(point_cloud)
     min_bound = np.asarray(point_cloud.get_min_bound(), dtype=np.float64)
     max_bound = np.asarray(point_cloud.get_max_bound(), dtype=np.float64)
@@ -153,6 +175,20 @@ def run_point_cloud_statistics(
     *,
     ddof: int = 1,
 ) -> PointCloudStatisticsResult:
+    if HAS_CPP_BACKEND:
+        if point_cloud.is_empty():
+            raise ValueError("Point cloud is empty.")
+        if ddof < 0:
+            raise ValueError("ddof must be >= 0")
+        cpp_result = pct_core.run_point_cloud_statistics(point_cloud, int(ddof))
+        return PointCloudStatisticsResult(
+            mean=np.asarray(cpp_result.mean, dtype=np.float64).reshape(3),
+            variance=np.asarray(cpp_result.variance, dtype=np.float64).reshape(3),
+            standard_deviation=np.asarray(cpp_result.standard_deviation, dtype=np.float64).reshape(3),
+            point_count=int(cpp_result.point_count),
+            ddof=int(cpp_result.ddof),
+        )
+
     points = _validate_points(point_cloud)
     point_count = int(points.shape[0])
     if ddof < 0:
@@ -184,6 +220,16 @@ def run_point_cloud_statistics(
 
 
 def run_point_cloud_covariance(point_cloud: o3d.geometry.PointCloud) -> PointCloudCovarianceResult:
+    if HAS_CPP_BACKEND:
+        if point_cloud.is_empty():
+            raise ValueError("Point cloud is empty.")
+        cpp_result = pct_core.run_point_cloud_covariance(point_cloud)
+        return PointCloudCovarianceResult(
+            center=np.asarray(cpp_result.center, dtype=np.float64).reshape(3),
+            covariance=np.asarray(cpp_result.covariance, dtype=np.float64).reshape(3, 3),
+            point_count=int(cpp_result.point_count),
+        )
+
     points = _validate_points(point_cloud)
     center, covariance = point_cloud.compute_mean_and_covariance()
     center = np.asarray(center, dtype=np.float64)
